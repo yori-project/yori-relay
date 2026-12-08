@@ -1,0 +1,38 @@
+[package]
+name = "yori-relay-protocol"
+description = "The relay protocol: its frames, the link they travel on, the proof of a device key, a relay's pin and the take-over of a connection."
+version.workspace = true
+edition.workspace = true
+publish = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# Tests only: how frames are told apart on a stream (`link::codec_by_hand`),
+# for tests that write a stream by hand. Nothing shipped turns it on.
+by-hand = []
+
+[dependencies]
+anyhow.workspace = true
+bytes.workspace = true
+ed25519-dalek.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+httparse.workspace = true
+postcard.workspace = true
+quinn.workspace = true
+ring = "0.17"
+rustls.workspace = true
+rustls-native-certs.workspace = true
+rustls-webpki.workspace = true
+serde.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+rcgen.workspace = true
+# Paused time, for how long a connection waits (`tokio::test(start_paused = true)`).
+tokio = { workspace = true, features = ["test-util"] }

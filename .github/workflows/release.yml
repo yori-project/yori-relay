@@ -1,0 +1,337 @@
+# The relay's releases: pushing a version tag (`v0.2.0`, the workspace's
+# version in Cargo.toml) builds `yori-relay` for Linux (static, x86_64 and
+# aarch64) and macOS (Apple silicon) and drafts release v0.2.0 of this
+# repository with the three. A job with no environment and a token that
+# only reads checks the draft's builds (exactly the three, the Linux
+# x86_64 one run to say this version and commit) and lists their SHA-256s.
+# The last job, in the environment `release` (the owner's approval,
+# version tags only), runs nothing the draft holds: it takes that list
+# once the draft's builds still match it exactly, signs it with the
+# release key as SHA256SUMS (its trusted comment `yori-relay <version>
+# <commit>`), checks the signature against
+# crates/relay-end-to-end/release.pub, uploads both to the draft, and
+# stops. Publishing is a separate step with no key, once the signed draft
+# is checked; a published release never changes. How and why:
+# docs/engineering/releases.md.
+#
+# Every build here says it was released (`yori-relay 0.2.0 (a1b2c3d)`,
+# YORI_RELEASE, which must be the workspace's version); any other build
+# says `local build`.
+#
+# Caching: Cargo's crates and compiled dependencies, and the pinned Zig
+# the static builds compile with, keyed on what they are built from. A
+# tag's run restores only caches saved on main (or by that tag), so a
+# push to main that changes one of those inputs runs the builds without
+# drafting anything, saving them for the next tag; a tag's run never
+# saves Cargo's. A key's number moves when what a cache holds moves.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+    # Warming the caches: only when what they're keyed on changes. (Tag
+    # pushes aren't filtered by paths.)
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .cargo/config.toml
+      - crates/zig/**
+      - scripts/static-builds.sh
+      - scripts/zig-cc/**
+      - scripts/ci-mtimes.py
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # Set only for a version tag: a warming run's builds say `local build`.
+  YORI_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+  YORI_COMMIT: ${{ github.sha }}
+
+jobs:
+  # Both Linux architectures in one job, one after the other: one
+  # checkout, one cache to restore and save, and the host's build scripts
+  # and proc macros built once.
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: rust toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Zig
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/yori/zig
+          key: zig-1-Linux-${{ hashFiles('crates/zig/**') }}
+      # Restored by every run, saved only by a push to main or a run by
+      # hand (below): a cache a tag saves only that tag could use.
+      - name: Cargo's crates and dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/*/release/deps
+            target/*/release/build
+            target/*/release/.fingerprint
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
+            target/source-stamps.tsv
+          # Saved with its commit in the key, so the next run restores the
+          # newest: its unchanged crates aren't rebuilt.
+          key: cargo-Linux-x86_64-aarch64-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/static-builds.sh', 'scripts/zig-cc/**') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-Linux-x86_64-aarch64-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/static-builds.sh', 'scripts/zig-cc/**') }}-
+            cargo-Linux-x86_64-aarch64-
+      # Each unchanged file gets back the time the cached build saw, so
+      # Cargo rebuilds only the crates whose sources changed.
+      - name: unchanged sources keep their times
+        run: python3 -I scripts/ci-mtimes.py restore target/source-stamps.tsv
+      - name: static builds
+        run: |
+          scripts/static-builds.sh yori-relay-program
+          mkdir -p out
+          for arch in x86_64 aarch64; do
+            cp "target/$arch-unknown-linux-musl/release/yori-relay" "out/yori-relay-linux-$arch"
+          done
+          # The x86_64 build runs here: a tag's must say the tagged
+          # version and this commit.
+          said="$(out/yori-relay-linux-x86_64 --version)"
+          echo "$said"
+          if [ -n "$YORI_RELEASE" ] && [ "$said" != "yori-relay ${YORI_RELEASE#v} (${YORI_COMMIT:0:7})" ]; then
+            echo "::error::the build says \"$said\", not release ${YORI_RELEASE#v} of commit ${YORI_COMMIT:0:7}"
+            exit 1
+          fi
+      - name: record the sources' times
+        run: python3 -I scripts/ci-mtimes.py record target/source-stamps.tsv
+      - if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/*/release/deps
+            target/*/release/build
+            target/*/release/.fingerprint
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
+            target/source-stamps.tsv
+          key: cargo-Linux-x86_64-aarch64-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/static-builds.sh', 'scripts/zig-cc/**') }}-${{ github.sha }}
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: out/
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: rust toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Cargo's crates and dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
+            target/source-stamps.tsv
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}-
+            cargo-${{ runner.os }}-
+      - name: unchanged sources keep their times
+        run: python3 -I scripts/ci-mtimes.py restore target/source-stamps.tsv
+      - name: yori-relay
+        run: |
+          cargo build --release --locked -p yori-relay-program
+          mkdir -p out
+          cp target/release/yori-relay out/yori-relay-macos-aarch64
+          said="$(out/yori-relay-macos-aarch64 --version)"
+          echo "$said"
+          if [ -n "$YORI_RELEASE" ] && [ "$said" != "yori-relay ${YORI_RELEASE#v} (${YORI_COMMIT:0:7})" ]; then
+            echo "::error::the build says \"$said\", not release ${YORI_RELEASE#v} of commit ${YORI_COMMIT:0:7}"
+            exit 1
+          fi
+      - name: record the sources' times
+        run: python3 -I scripts/ci-mtimes.py record target/source-stamps.tsv
+      - if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
+            target/source-stamps.tsv
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}-${{ github.sha }}
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: out/
+          if-no-files-found: error
+
+  # The three builds in a draft of this repository's release of the tag:
+  # made, or, while it is an unsigned draft, given this run's builds. A
+  # published release, or a signed draft, is never changed.
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: draft
+        run: |
+          builds=(dist/yori-relay-linux-x86_64 dist/yori-relay-linux-aarch64 dist/yori-relay-macos-aarch64)
+          notes="Built from commit $YORI_COMMIT."
+          if ! state="$(gh release view "$YORI_RELEASE" --json isDraft,assets \
+              --jq '"\(.isDraft) \(any(.assets[]; .name == "SHA256SUMS"))"' 2>&1)"; then
+            case "$state" in
+              *"release not found"*)
+                gh release create "$YORI_RELEASE" --draft --verify-tag --title "yori-relay ${YORI_RELEASE#v}" \
+                  --notes "$notes" "${builds[@]}"
+                exit 0 ;;
+              *) echo "::error::couldn't read release $YORI_RELEASE: $state"; exit 1 ;;
+            esac
+          fi
+          case "$state" in
+            "false "*) echo "::error::release $YORI_RELEASE is published, and a published release never changes"; exit 1 ;;
+            *" true") echo "::error::the draft of $YORI_RELEASE is signed: delete it and its tag, then tag again"; exit 1 ;;
+          esac
+          gh release upload "$YORI_RELEASE" --clobber "${builds[@]}"
+          gh release edit "$YORI_RELEASE" --notes "$notes"
+
+  # The draft's builds checked, apart from the key: exactly the three, the
+  # Linux x86_64 one run to say this version and commit. A job with no
+  # environment and a token that only reads, so nothing the draft holds
+  # ever runs where the key is. Its output is the list the signing job
+  # signs.
+  check:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: the draft's builds
+        run: |
+          gh release download "$YORI_RELEASE" --dir dist
+          listed="$(LC_ALL=C ls dist)"
+          wanted="$(printf '%s\n' yori-relay-linux-aarch64 yori-relay-linux-x86_64 yori-relay-macos-aarch64)"
+          if [ "$listed" != "$wanted" ]; then
+            echo "::error::the draft of $YORI_RELEASE holds $(echo "$listed" | paste -sd ' '), not exactly $(echo "$wanted" | paste -sd ' ')"
+            exit 1
+          fi
+          chmod +x dist/yori-relay-linux-x86_64
+          said="$(dist/yori-relay-linux-x86_64 --version)"
+          if [ "$said" != "yori-relay ${YORI_RELEASE#v} (${YORI_COMMIT:0:7})" ]; then
+            echo "::error::the draft's build says \"$said\", not release ${YORI_RELEASE#v} of commit ${YORI_COMMIT:0:7}"
+            exit 1
+          fi
+      - name: their SHA-256s
+        id: sums
+        run: |
+          cd dist
+          sums="$(sha256sum yori-relay-linux-x86_64 yori-relay-linux-aarch64 yori-relay-macos-aarch64)"
+          echo "$sums"
+          { echo "sums<<END_OF_SUMS"; echo "$sums"; echo "END_OF_SUMS"; } >> "$GITHUB_OUTPUT"
+
+  # The owner's approval, then the signature: of the list the check made,
+  # once the draft's builds are still exactly those it checked, as this
+  # commit's, checked with the key every check of a relay release uses. It
+  # runs nothing the draft holds, uploads the list and its signature, and
+  # publishes nothing.
+  sign:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: crates/relay-end-to-end/release.pub
+          sparse-checkout-cone-mode: false
+      - name: the builds checked
+        env:
+          CHECKED: ${{ needs.check.outputs.sums }}
+        run: |
+          gh release download "$YORI_RELEASE" --dir dist
+          listed="$(LC_ALL=C ls dist)"
+          wanted="$(printf '%s\n' yori-relay-linux-aarch64 yori-relay-linux-x86_64 yori-relay-macos-aarch64)"
+          if [ "$listed" != "$wanted" ]; then
+            echo "::error::the draft of $YORI_RELEASE holds $(echo "$listed" | paste -sd ' '), not exactly $(echo "$wanted" | paste -sd ' ')"
+            exit 1
+          fi
+          cd dist
+          printf '%s\n' "$CHECKED" > SHA256SUMS
+          sha256sum yori-relay-linux-x86_64 yori-relay-linux-aarch64 yori-relay-macos-aarch64 > "$RUNNER_TEMP/now"
+          if ! cmp -s SHA256SUMS "$RUNNER_TEMP/now"; then
+            echo "::error::the draft's builds changed since they were checked"
+            exit 1
+          fi
+          cat SHA256SUMS
+      - name: sign
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          sudo apt-get install -y --no-install-recommends minisign
+          cd dist
+          key="$RUNNER_TEMP/release.key"
+          umask 077
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          printf '%s\n' "$SIGNING_PASSWORD" | minisign -S -s "$key" -m SHA256SUMS -x SHA256SUMS.minisig \
+            -t "yori-relay ${YORI_RELEASE#v} $YORI_COMMIT"
+          rm -f "$key"
+          # The key every check of a relay release uses must check it.
+          minisign -V -p ../crates/relay-end-to-end/release.pub -m SHA256SUMS -x SHA256SUMS.minisig
+      - name: upload the signed list
+        run: gh release upload "$YORI_RELEASE" dist/SHA256SUMS dist/SHA256SUMS.minisig

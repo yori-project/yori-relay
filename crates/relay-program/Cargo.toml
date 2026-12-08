@@ -1,0 +1,38 @@
+[package]
+name = "yori-relay-program"
+description = "The relay as a program of its own, `yori-relay`: a relay in the foreground, with no daemon and no other part of Yori."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+# One integration test binary, tests/main.rs, with each file in tests/ a
+# module of it (docs/engineering/testing.md, "One test binary for each crate").
+autotests = false
+
+# A package of its own, apart from the relay library: its version stamp
+# (build.rs) moves with every commit, and only this package, which nothing
+# depends on, is built again for it.
+[[bin]]
+name = "yori-relay"
+path = "src/main.rs"
+# Its tests are the integration tests, run against the built binary.
+test = false
+
+[dependencies]
+yori-relay.workspace = true
+clap.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+# Its tests reach it as a machine would, frame by frame (`by_hand`).
+yori-relay = { path = "../relay", features = ["by-hand"] }
+yori-relay-protocol = { path = "../relay-protocol" }
+# Signals sent to the relay, which it stops on.
+libc.workspace = true
+# The certificate files a relay given a certificate is run with.
+rcgen.workspace = true
+tokio.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

@@ -1,0 +1,16 @@
+# cargo-nextest's settings for this repository (docs/engineering/testing.md,
+# "Sharing the machine").
+#
+# How many tests run at once: one per CPU by default (one builder alone on
+# a machine, or the soak). Builders sharing a machine cap it with nextest's
+# own variable, NEXTEST_TEST_THREADS (say 4 each for two builders on 12 CPUs),
+# which `just test`, `just quick` and `just check` pass through, or `-j N`.
+[profile.default]
+test-threads = "num-cpus"
+# A failing test's output is printed as it fails and again at the end, so
+# a failure seen once, in a run whose summary was filtered, isn't lost
+# (#231); every run also writes it to `target/nextest/default/junit.xml`.
+failure-output = "immediate-final"
+
+[profile.default.junit]
+path = "junit.xml"

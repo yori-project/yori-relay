@@ -1,0 +1,79 @@
+[workspace]
+resolver = "3"
+members = ["crates/relay-protocol", "crates/relay", "crates/relay-program", "crates/relay-end-to-end", "crates/zig"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/yori-project/yori-relay"
+
+[workspace.dependencies]
+yori-relay = { path = "crates/relay" }
+yori-relay-protocol = { path = "crates/relay-protocol" }
+anyhow = "1"
+bytes = { version = "1", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+# Base32 for device keys people paste.
+data-encoding = "2"
+# Device keys: Ed25519, read and written as PKCS#8 PEM.
+ed25519-dalek = { version = "3", features = ["pem"] }
+futures-util = { version = "0.3", features = ["sink"] }
+# The OS's random numbers.
+getrandom = "0.4"
+libc = "0.2"
+postcard = { version = "1", features = ["use-std"] }
+proptest = "1"
+# The QUIC transport (D22): pinned exactly, moved only in a
+# pull request of their own. Only ring for crypto, tokio for the runtime.
+quinn = { version = "=0.11.12", default-features = false, features = ["rustls-ring", "runtime-tokio"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std"] }
+# The relay, pinned exactly as the QUIC stack is. TLS
+# over TCP where UDP is blocked; the system's trusted roots, which a
+# relay's web certificate is checked against, and the key inside a
+# certificate, which a self-hosted relay is pinned by: the webpki
+# rustls already uses.
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring"] }
+rustls-native-certs = "=0.8.5"
+rustls-webpki = { version = "=0.103.16", default-features = false, features = ["alloc"] }
+# The HTTPS request a machine's TLS over TCP to a relay starts with, and
+# the relay's answer: what a relay reads
+# from anyone, so a parser that is small and well reviewed, pinned
+# exactly as the TLS is.
+httparse = { version = "=1.10.1", default-features = false, features = ["std"] }
+# The key and certificate a self-hosted relay makes for itself when given
+# none, and the certificates tests make:
+# only ring for crypto, pinned exactly as the TLS is.
+rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "ring", "pem"] }
+# The crypto under rustls and quinn, used directly for the key QUIC's
+# retry tokens are sealed with (the relay) and for a P-256 key in the
+# network crate's tests: pinned exactly as the TLS that brings it is.
+ring = "=0.17.14"
+# The QUIC listener's dual-stack socket.
+socket2 = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Fingerprints.
+sha2 = "0.11"
+tokio = { version = "1.54", features = ["full"] }
+tokio-util = { version = "0.7", features = ["codec"] }
+# TOML: configs, catalogs and manifests.
+toml = "1"
+# Wiping secrets from memory.
+zeroize = "1"
+# Checking a release's minisign signature.
+minisign-verify = "0.3"
+# Signing stand-in releases in tests, as the release pipeline's minisign does.
+minisign = { version = "0.9", default-features = false }
+
+# Debug and test builds keep only line tables for our own crates (a
+# backtrace still says file and line) and no debug info for dependencies:
+# full debug info made the programs hundreds of MB, which every link wrote,
+# every test started and every scenario machine copied and hashed. Release
+# builds are unchanged.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

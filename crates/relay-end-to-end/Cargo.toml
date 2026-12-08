@@ -1,0 +1,33 @@
+[package]
+name = "yori-relay-end-to-end"
+description = "Tests only: this build's relay with the daemons people run, of published Yori releases, dialing through it."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+# One integration test binary, tests/main.rs, with each file in tests/ a
+# module of it (docs/engineering/testing.md, "One test binary for each crate").
+autotests = false
+
+[dependencies]
+# Fetching a release and checking it, with code and a key of its own: the
+# relay depends on nothing of Yori's.
+anyhow.workspace = true
+minisign-verify.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+# The relay its test runs, with the test build's feature in the workspace's
+# own build too (docs/engineering/testing.md, "One build"): the relay's own
+# tests turn `by-hand` on, so without this the relay would be built twice.
+yori-relay = { workspace = true, features = ["by-hand"] }
+
+[dev-dependencies]
+# The listener's key, as a `y1:` address writes it.
+data-encoding.workspace = true
+# Lists signed with a stand-in key, for the check's own tests.
+minisign.workspace = true
+yori-relay-protocol = { path = "../relay-protocol" }
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

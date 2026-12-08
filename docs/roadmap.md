@@ -1,0 +1,28 @@
+# Roadmap: the relay
+
+What is still to be built in the relay, milestone by milestone. The
+milestones already done stay in the project's history.
+A task that changes more than one repository is in the roadmap of each:
+the daemon and the app keep their own.
+
+## M8: Anywhere, and the cloud tier (optional for users)
+
+Reshaped by the owner on 2026-11-17. The base app keeps working with no
+account and no cloud, through the person's own network. The hosted parts
+are an optional tier, built into the app (no separate download), and none
+of them is trusted with content: **the cloud stores and delivers; it never
+vouches for a key.** Whatever grants trust is signed by a device the
+person already trusts, or confirmed by a code on both screens.
+
+### M8c: The cloud tier (gate to come)
+
+Accounts (sign-in, the plan), a relay without limits for an account, a
+person's devices listed and signed by their own devices (never by the
+service), invite links, and which of your machines are online. Replaces
+the earlier plan's device certificates signed by the service, which would
+let a compromised service vouch for a key.
+
+## M9: Release
+
+- Signed auto-update, packaging for macOS, Linux, Windows.
+- Security review of every network path.
