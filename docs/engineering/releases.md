@@ -39,7 +39,9 @@ build it with `cargo build --release --locked -p yori-relay-program`.
    runs where the key is: a job with no environment and a token that
    only reads takes exactly the draft's three builds, checks that
    `yori-relay-linux-x86_64 --version` says the version and this commit,
-   and passes on their SHA-256s.
+   and passes on their SHA-256s. A draft is seen only by a token that may
+   push, so the job that made it, which runs nothing it holds, hands the
+   check what it holds.
 3. **The signing job**, in the environment `release` (the owner's
    approval, version tags only), runs nothing it takes: it takes the
    draft's builds again, compares their SHA-256s with the check's
