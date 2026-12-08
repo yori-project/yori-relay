@@ -34,7 +34,13 @@ build it with `cargo build --release --locked -p yori-relay-program`.
    aarch64) and macOS (Apple silicon), each checked to say the tagged
    version and this commit, and puts the three in a draft of release
    `v0.2.0`. A published release, or a draft that holds `SHA256SUMS`, is
-   refused.
+   refused. Once the builds pass, the same tag publishes
+   `yori-relay-protocol`, in the environment `release` (the owner's
+   approval): `cargo publish --dry-run` packages it and builds it as
+   crates.io will hold it, then crates.io gives the job a token for 30
+   minutes, which it gives only this workflow in that environment
+   (trusted publishing), and the crate is uploaded. The token is revoked
+   when the job ends; none is stored anywhere.
 2. **The check**, apart from the key, so nothing a draft holds ever
    runs where the key is: a job with no environment and a token that
    only reads takes exactly the draft's three builds, checks that
@@ -84,3 +90,7 @@ the owner's approval, holds the release key: `SIGNING_KEY` (the minisign
 secret key file's text) and `SIGNING_PASSWORD` (its password). Turn on
 immutable releases. `crates/relay-end-to-end/release.pub` is the key's
 public half; a new key is put there too.
+
+On crates.io, `yori-relay-protocol` trusts this repository, in its
+Settings → Trusted Publishing: GitHub, owner `yori-project`, repository
+`yori-relay`, workflow `release.yml`, environment `release`.

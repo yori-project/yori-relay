@@ -11,7 +11,8 @@
 # <commit>`), checks the signature against
 # crates/relay-end-to-end/release.pub, uploads both to the draft, and
 # stops. Publishing is a separate step with no key, once the signed draft
-# is checked; a published release never changes. How and why:
+# is checked; a published release never changes. The same tag publishes
+# `yori-relay-protocol`, on the owner's approval. How and why:
 # docs/engineering/releases.md.
 #
 # Every build here says it was released (`yori-relay 0.2.0 (a1b2c3d)`,
@@ -196,6 +197,37 @@ jobs:
           name: macos
           path: out/
           if-no-files-found: error
+
+  # The crate this repository publishes, `yori-relay-protocol`, onto
+  # crates.io at the tag's version, once its builds pass, in the
+  # environment `release` (the owner's approval, version tags only). It is
+  # packaged and built as crates.io will hold it first, with no token; then
+  # crates.io gives this workflow alone a token for 30 minutes (trusted
+  # publishing: the crate names this repository, this file and that
+  # environment), revoked when the job ends. No token is stored anywhere.
+  crates:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: rust toolchain
+        run: rustup toolchain install --no-self-update
+      - name: packaged and built as crates.io will hold it
+        run: cargo publish --workspace --locked --dry-run
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      - name: published
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --workspace --locked --no-verify
 
   # The three builds in a draft of this repository's release of the tag:
   # made, or, while it is an unsigned draft, given this run's builds. A
