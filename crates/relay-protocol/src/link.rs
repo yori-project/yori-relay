@@ -1,6 +1,7 @@
 //! One connection between a machine and a relay, as both ends use it:
 //! frames out and frames in ([`crate::frame`]), over QUIC or over TLS on
-//! TCP. The stream carries control frames, in order and never lost. A
+//! TCP, in the major the connection settled before its first frame
+//! ([`crate::major`]). The stream carries control frames, in order and never lost. A
 //! packet goes in a QUIC datagram where the connection has them and the
 //! packet fits, and on the stream otherwise, so the two transports carry
 //! the same frames; one that must not be lost goes on the stream
@@ -17,11 +18,10 @@
 //! turn, leaving half the queue for frames said meanwhile, and only an
 //! end that takes none for [`frame::SILENT_FOR`] isn't reading.
 
-use crate::frame::{self, DialId, Kinds, MAX_FRAME, MAX_PACKET, Wire};
+use crate::frame::{self, Coded, Decoded, DialId, MAX_FRAME, MAX_PACKET, Wire};
+use crate::major::Major;
 use bytes::{Bytes, BytesMut};
 use futures_util::{FutureExt as _, StreamExt as _};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::time::Duration;
@@ -53,6 +53,8 @@ const PACKET_QUEUE: usize = 256;
 const CLOSE_WITHIN: Duration = Duration::from_secs(1);
 
 mod sender;
+#[cfg(test)]
+pub(crate) mod written;
 
 pub use sender::Sender;
 use sender::write_frames;
@@ -65,23 +67,25 @@ pub struct Link<Out, In> {
     pub receiver: Receiver<In>,
 }
 
-/// A connection over `read` and `write`, with `datagrams` when it is
-/// QUIC's.
-pub fn over<R, W, Out, In>(read: R, write: W, datagrams: Option<quinn::Connection>) -> Link<Out, In>
+/// A connection over `read` and `write` in `major`, with `datagrams`
+/// when it is QUIC's.
+pub fn over<R, W, Out, In>(read: R, write: W, datagrams: Option<quinn::Connection>, major: Major) -> Link<Out, In>
 where
     R: AsyncRead + Send + Unpin + 'static,
     W: AsyncWrite + Send + Unpin + 'static,
-    Out: Serialize + Send + 'static,
+    Out: Coded + Send + 'static,
 {
     let (control, control_queue) = mpsc::channel(CONTROL_QUEUE);
     let (packets, packet_queue) = mpsc::channel(PACKET_QUEUE);
     let taken = Arc::new(Notify::new());
-    let writer = tokio::spawn(write_frames(write, control_queue, packet_queue, taken.clone()));
+    let queues = sender::Queues { control: control_queue, packets: packet_queue, taken: taken.clone() };
+    let writer = tokio::spawn(write_frames(write, queues, major));
     let frames = FramedRead::new(Box::new(read) as Reading, codec());
     let not_reading = CancellationToken::new();
+    let datagrams_sent = datagrams.clone();
     Link {
-        sender: Sender { control, packets, datagrams: datagrams.clone(), not_reading: not_reading.clone(), taken },
-        receiver: Receiver { frames, held: None, datagrams, writer, not_reading, received: PhantomData },
+        sender: Sender { control, packets, datagrams: datagrams_sent, not_reading: not_reading.clone(), taken, major },
+        receiver: Receiver { frames, held: None, datagrams, writer, not_reading, major, received: PhantomData },
     }
 }
 
@@ -103,9 +107,9 @@ pub enum Received<In> {
     Control(In),
     /// A packet on its dial, and how it came.
     Packet(DialId, Bytes, Carried),
-    /// A control frame of a kind past this end's last ([`Kinds`]), from a
-    /// newer end: its kind, and its `length` in bytes. Its fields are
-    /// never read.
+    /// A control frame of a kind this end doesn't know, from a newer end:
+    /// its kind's number in the connection's major ([`Decoded::Unknown`]),
+    /// and its `length` in bytes. Its fields are never read.
     Unknown {
         kind: u32,
         length: usize,
@@ -145,10 +149,11 @@ pub struct Receiver<In> {
     datagrams: Option<quinn::Connection>,
     writer: tokio::task::JoinHandle<()>,
     not_reading: CancellationToken,
+    major: Major,
     received: PhantomData<In>,
 }
 
-impl<In: DeserializeOwned + Kinds> Receiver<In> {
+impl<In: Coded> Receiver<In> {
     /// The next frame or packet, or why the connection is over. A packet
     /// that is empty or more than [`MAX_PACKET`] is passed over.
     /// Cancel-safe.
@@ -163,7 +168,7 @@ impl<In: DeserializeOwned + Kinds> Receiver<In> {
         }
         loop {
             tokio::select! {
-                read = self.frames.next() => if let Some(received) = from_stream(read)? {
+                read = self.frames.next() => if let Some(received) = from_stream(read, self.major)? {
                     return Ok(self.packet_before(received));
                 },
                 () = self.not_reading.cancelled() => return Err(WhyOver::NotReading),
@@ -196,19 +201,21 @@ impl<In> Receiver<In> {
     }
 }
 
-/// What one read from the stream brings: a frame, a frame of an unknown
-/// kind or a packet, nothing (a packet passed over), or the end.
-fn from_stream<In: DeserializeOwned + Kinds>(
+/// What one read from the stream brings in `major`: a frame, a frame of an
+/// unknown kind or a packet, nothing (a packet passed over), or the end.
+fn from_stream<In: Coded>(
     read: Option<std::io::Result<BytesMut>>,
+    major: Major,
 ) -> Result<Option<Received<In>>, WhyOver> {
     let bytes = match read {
         Some(Ok(bytes)) => bytes,
         Some(Err(error)) if is_no_frame(&error) => return Err(WhyOver::Unreadable),
         Some(Err(_)) | None => return Err(WhyOver::Closed),
     };
-    let Some(frame) = decoded(&bytes) else {
-        let kind = frame::unknown_kind::<In>(&bytes).ok_or(WhyOver::Unreadable)?;
-        return Ok(Some(Received::Unknown { kind, length: bytes.len() }));
+    let frame = match In::decode(&bytes, major) {
+        Decoded::Frame(frame) => frame,
+        Decoded::Unknown { kind } => return Ok(Some(Received::Unknown { kind, length: bytes.len() })),
+        Decoded::Unreadable => return Err(WhyOver::Unreadable),
     };
     Ok(match frame {
         Wire::Control(frame) => Some(Received::Control(frame)),
@@ -246,14 +253,6 @@ impl<In> Drop for Receiver<In> {
         if let Some(connection) = &self.datagrams {
             connection.close(quinn::VarInt::from_u32(0), b"");
         }
-    }
-}
-
-/// The frame in `bytes`, if they are exactly one.
-fn decoded<In: DeserializeOwned>(bytes: &[u8]) -> Option<Wire<In>> {
-    match postcard::take_from_bytes(bytes) {
-        Ok((frame, [])) => Some(frame),
-        _ => None,
     }
 }
 

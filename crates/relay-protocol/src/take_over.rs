@@ -17,7 +17,6 @@
 
 use crate::proof::Exported;
 use ring::hmac;
-use serde::{Deserialize, Serialize};
 
 /// How many bytes a secret is, and a proof.
 pub const SIZE: usize = 32;
@@ -30,8 +29,8 @@ const PLACE_LABEL: &[u8] = b"yori relay place 1\0";
 
 /// A connection's secret at its relay: what proves a later connection is
 /// the same machine's, from wherever it is now.
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Secret([u8; SIZE]);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Secret(pub(crate) [u8; SIZE]);
 
 /// What a take-over says of the place it takes: the place's name, the
 /// proof of a secret the place has, and the take-over's number. The name
@@ -40,7 +39,7 @@ pub struct Secret([u8; SIZE]);
 /// only for a number higher than the one that gave it its holder: so a
 /// take-over this machine gave up on, whose proof reaches the relay late,
 /// never takes the place from the one it made next.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Claim {
     pub place: Place,
     pub proof: Proof,
@@ -49,13 +48,13 @@ pub struct Claim {
 
 /// A place's name at its relay, as one of its secrets gives it: SHA-256
 /// over a label and the secret, which tells nothing of the secret.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct Place([u8; SIZE]);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Place(pub(crate) [u8; SIZE]);
 
 /// A take-over's proof that it holds a connection's [`Secret`], made for
 /// the connection it is sent on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Proof([u8; SIZE]);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Proof(pub(crate) [u8; SIZE]);
 
 impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

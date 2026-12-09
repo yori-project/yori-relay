@@ -13,6 +13,9 @@ alias build := workspace-build
 alias test := workspace-test
 alias released := relay-released
 alias server-builds := relay-server-builds
+alias protos := relay-protos
+alias schema-baseline := relay-schema-baseline
+alias schema-release := relay-schema-release
 
 # Every recipe that compiles installs the pinned Zig first, which the
 # static builds compile with.
@@ -23,7 +26,7 @@ before-build: zig
 [private]
 before-tests:
 
-# The relay's rules, then fmt, clippy, tests and cargo-deny over the
-# whole workspace.
+# The relay's rules (its schemas' check among them), then fmt, clippy,
+# tests and cargo-deny over the whole workspace.
 # Everything a pull request must pass: fmt, clippy, tests, cargo-deny, the relay's rules.
 check: zig sweep relay-rules workspace-check

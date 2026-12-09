@@ -27,14 +27,36 @@ checks it against `SHA256SUMS` and its signature, with the release key
 SHA256SUMS`, then `sha256sum -c --ignore-missing SHA256SUMS`. Or they
 build it with `cargo build --release --locked -p yori-relay-program`.
 
+## Before the tag: the schemas' baseline
+
+The relay protocol's schemas change only by addition within a protocol
+major, checked against the last release's baseline,
+`crates/relay-protocol/released/` (protocol.md, "Protocol majors"). The
+release commit, the one the tag names, records its own: `just
+schema-baseline` (`yori-schema baseline`, at the version
+`just/relay.just` pins), which writes nothing if `yori-schema check`
+refuses anything, then commit what it wrote. Then rehearse what the
+pipeline checks with `just schema-release <previous tag>` (`v0.1.0`
+before 0.2.0): it runs on a copy of the schema files and changes nothing.
+The pipeline refuses a tag whose baseline isn't what its schemas make.
+
 ## The pipeline
 
+0. **The schemas**, first and on their own, by `just schema-release`
+   given the tag before this one: the tag's schemas checked against that
+   tag's baseline (`yori-schema check`, every change since then an
+   addition within its major and no capability removed; a previous tag
+   with no baseline, from before Protocol Buffers, is an empty one), then
+   the tag's own baseline checked to be what its schemas make. Neither the
+   crate nor the draft goes ahead unless it passes. A baseline edited to
+   let a change through is caught here: the previous tag's is the one
+   compared.
 1. **A version tag** (`v0.2.0`, the workspace's version: the build
    refuses any other) builds the relay for Linux (static, x86_64 and
    aarch64) and macOS (Apple silicon), each checked to say the tagged
    version and this commit, and puts the three in a draft of release
    `v0.2.0`. A published release, or a draft that holds `SHA256SUMS`, is
-   refused. Once the builds pass, the same tag publishes
+   refused. Once the builds and the schemas pass, the same tag publishes
    `yori-relay-protocol`, in the environment `release` (the owner's
    approval): `cargo publish --dry-run` packages it and builds it as
    crates.io will hold it, then crates.io gives the job a token for 30

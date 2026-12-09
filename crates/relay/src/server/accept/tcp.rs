@@ -26,6 +26,7 @@ use tokio::task::JoinSet;
 use tokio_rustls::LazyConfigAcceptor;
 use tokio_rustls::server::TlsStream;
 use yori_relay_protocol::link;
+use yori_relay_protocol::major::Major;
 use yori_relay_protocol::proof::Exported;
 use yori_relay_protocol::proof::{EXPORT_LABEL, EXPORTED};
 use yori_relay_protocol::upgrade::answer::switching;
@@ -115,23 +116,24 @@ async fn handshake(shown: Arc<Shown>, stream: TcpStream, arriving: Arriving) -> 
     // Its TLS offers HTTP/1.1's ALPN alone, so a machine that offered
     // another is refused in the handshake.
     let mut stream = shown.tcp.accept(stream).await.ok()?;
-    let after = switch(&mut stream).await?;
+    let (major, after) = switch(&mut stream).await?;
     let exported = stream.get_ref().1.export_keying_material([0u8; EXPORTED], EXPORT_LABEL, None).ok()?;
     let (receive, send) = tokio::io::split(stream);
-    let link = link::over(std::io::Cursor::new(after).chain(receive), send, None);
+    let link = link::over(std::io::Cursor::new(after).chain(receive), send, None, major);
     Some((arriving, Handshaken { link, exported: Exported::new(exported), shown }))
 }
 
-/// Read the request and answer it: if it is taken, `101` and what came
-/// after the request, the start of the machine's frames.
-async fn switch(stream: &mut TlsStream<TcpStream>) -> Option<Vec<u8>> {
+/// Read the request and answer it: if it is taken, `101` naming the major
+/// it is taken in, that major and what came after the request, the start
+/// of the machine's frames.
+async fn switch(stream: &mut TlsStream<TcpStream>) -> Option<(Major, Vec<u8>)> {
     let read = match read_head(stream, upgrade::request_head).await {
-        Ok(Head { head, after }) => upgrade::read(&head).map(|()| after),
+        Ok(Head { head, after }) => upgrade::read(&head).map(|major| (major, after)),
         Err(NoHead::Malformed | NoHead::TooLong) => Err(NotTaken::BadRequest),
         Err(NoHead::Ended(_)) => return None,
     };
-    let after = match read {
-        Ok(after) => after,
+    let (major, after) = match read {
+        Ok(taken) => taken,
         Err(not) => {
             // Its last word, as a web server's; the connection goes anyway.
             let _ = stream.write_all(not.answer().as_bytes()).await;
@@ -139,6 +141,6 @@ async fn switch(stream: &mut TlsStream<TcpStream>) -> Option<Vec<u8>> {
             return None;
         }
     };
-    stream.write_all(switching().as_bytes()).await.ok()?;
-    Some(after)
+    stream.write_all(switching(major).as_bytes()).await.ok()?;
+    Some((major, after))
 }

@@ -7,6 +7,7 @@ use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 use yori_relay_protocol::frame::{MAX_PLACE_DIALS, PLACE_DIALS, PlaceDial, ToRelay};
 use yori_relay_protocol::link::{self, Link, Received};
+use yori_relay_protocol::major::Major;
 use yori_relay_protocol::proof::{EXPORTED, Exported};
 use yori_relay_protocol::take_over::Claim;
 
@@ -30,13 +31,14 @@ fn table(keys: &[Key]) -> Table {
 fn holder() -> (Holder, Link<ToRelay, FromRelay>) {
     let (here, there) = tokio::io::duplex(1 << 16);
     let ((read, write), (their_read, their_write)) = (tokio::io::split(here), tokio::io::split(there));
-    let link: Link<FromRelay, ToRelay> = link::over(read, write, None);
+    let link: Link<FromRelay, ToRelay> = link::over(read, write, None, Major::One);
     let secret = Secret::new().unwrap();
-    let holder = Holder { sender: link.sender, secret, ending: Ending::default(), admission: 0 };
+    let capabilities = Capabilities::default();
+    let holder = Holder { sender: link.sender, secret, ending: Ending::default(), admission: 0, capabilities };
     // The link's own reading half is never read: the far end reads what
     // it is told.
     std::mem::forget(link.receiver);
-    (holder, link::over(their_read, their_write, None))
+    (holder, link::over(their_read, their_write, None, Major::One))
 }
 
 /// `id` listens for its key, ending no quiet place to.
@@ -259,7 +261,7 @@ async fn a_place_taken_over_is_told_its_dials_as_they_are_and_none_is_taken_back
     let secret = table.connections[&B].holder.secret;
     table.hand_over(B, holder, 1, secret);
 
-    let said = table.place_of(B);
+    let said = table.place_of(B, Major::One);
     let [FromRelay::Place { listening: true, dials, more: false }] = said.as_slice() else { panic!("{said:?}") };
     let unopened_here = table.connections[&B].asked(2).unwrap();
     let expected = [
@@ -284,7 +286,7 @@ async fn a_place_with_more_dials_than_a_frame_names_is_told_them_in_frames_that_
         let FromRelay::Arrived { dial, .. } = arrived else { panic!("{arrived:?}") };
         table.accept(A, dial).unwrap();
     }
-    let said = table.place_of(A);
+    let said = table.place_of(A, Major::Legacy);
     let more: Vec<bool> = said.iter().map(|frame| matches!(frame, FromRelay::Place { more: true, .. })).collect();
     assert_eq!(more, [true, true, false], "{said:?}");
     let named: usize = said

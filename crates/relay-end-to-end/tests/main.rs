@@ -3,7 +3,10 @@
 //! binary for each crate"). A new file is a new `mod` line here; without it
 //! the file isn't built.
 //!
-//! They fetch published releases, so they are ignored by `cargo test` and
-//! run by `just released`, which `just scenarios` runs.
+//! They fetch published releases, Yori's and the relay's own, so they are
+//! ignored by `cargo test` and run by `just released`, which `just
+//! scenarios` runs.
 
+mod home;
 mod released_daemon;
+mod released_relay;

@@ -22,7 +22,7 @@ a transport means adding verification, not touching session logic.
 Simultaneous typing is out. The input path stays simple and predictable,
 and "who typed that?" always has one answer. Revisit only with user evidence.
 
-**D5. postcard over length-delimited frames** (accepted, 2026-11-03).
+**D5. postcard over length-delimited frames** (superseded by D35; accepted, 2026-11-03).
 Compact, fast, serde-based. The cost: positional encoding, so every change
 bumps `PROTOCOL_VERSION`. Acceptable because we control both ends and
 negotiate versions at `Hello`.
@@ -556,7 +556,7 @@ the interface as a setting and for the outline of the app's icon;
 `cargo deny` is unaffected (fonts aren't crates); D11's list for code is
 unchanged.
 
-**D33. The relay is Yori's own program: QUIC datagrams to it, TLS over TCP where UDP is blocked, keys proved in a contract of its own** (accepted, 2026-12-05; supersedes D28, whose decision it keeps, with the relay's crates as they are now).
+**D33. The relay is Yori's own program: QUIC datagrams to it, TLS over TCP where UDP is blocked, keys proved in a contract of its own** (accepted, 2026-12-05; supersedes D28, whose decision it keeps, with the relay's crates as they are now; its protocol's names by major since D35).
 The relay is a program of our own, `yori-relay` (the `yori-relay-program`
 crate, running the relay library, the `yori-relay` crate), not something
 brought in. It speaks a contract of ours: the frames, the handshake, the
@@ -564,12 +564,15 @@ key rules, pins, ids and packet size are `yori-relay-protocol`, which
 depends on no Yori crate, and a machine's end of it is
 `yori-relay-client`. `yori relay` runs the same program
 until the hosted relay runs `yori-relay`, then says where it went.
-A machine holds one QUIC connection to its relay (ALPN `yori-relay`) and
+A machine holds one QUIC connection to its relay (its application
+protocol names `yori-relay/1` and `yori-relay`, one for each protocol
+major, D35) and
 each relayed packet goes in a datagram, so a lost packet holds up nothing
 and is sent again only by the QUIC inside; the same frames go over TLS on
 TCP when UDP gets no answer within a second. TLS over TCP starts as an
 HTTPS request upgraded to the frames (HTTP/1.1's ALPN, `GET /yori-relay`,
-`Upgrade: yori-relay`, `101`), inside TLS the relay ends, on its own
+`Upgrade: yori-relay/1, yori-relay`, `101` naming one), inside TLS the
+relay ends, on its own
 machine with nothing in front of it, so a firewall that doesn't decrypt
 sees ordinary HTTPS. The relay's TLS is a web certificate or a pinned key,
 never a device key: a machine proves its device key in the protocol, by
@@ -614,3 +617,40 @@ rather than a second endpoint and quinn's own migration: quinn moves a
 connection only when the dialer's address changes, so a listener couldn't
 move one; here the path is the socket's choice at both ends. A relayed
 connection that goes direct is a new connection on that path (D30).
+
+**D35. The relay protocol in protocol majors: Protocol Buffers, the major settled as a connection opens, 0.1.0's protocol kept as legacy** (accepted, owner, 2026-12-09; supersedes D5).
+A connection between a machine and a relay speaks one protocol major,
+settled before its first frame and kept for its life: over QUIC by its
+application protocol name (`yori-relay/1`, `yori-relay`, then
+`yori-majors`, the relay's order deciding), over TLS on TCP by the
+request's `Upgrade` (the relay naming the newest it speaks among those
+asked in its `101`). No frame carries a version. Major 1's frames are
+Protocol Buffers, generated from schemas in `crates/relay-protocol/proto`
+by `yori-schema`, the published schema tool every Yori repository runs,
+installed at a pinned version; the crate's public types stay its own, the
+generated code a private module converted at its edge. Within a major the
+protocol changes only by addition (a field, a kind, a refusal reason, a
+capability), and `just check` fails a schema change that isn't one; a
+release tag is checked against the previous tag's baseline. What each end
+can do besides its major is in the capabilities it lists, at most 16
+names of 32 bytes. The protocol of release 0.1.0, postcard after a
+length, becomes **legacy** (major 0): frozen, spoken byte for byte as
+0.1.0 does and held to its golden bytes, so the relay deployed then and
+the machines of Yori 0.1.1 keep working with every release of major 1;
+it is dropped by the first release after major 2 ships. Two ends with no
+major in common say so before any frame: the relay's majors answer over
+QUIC (its lowest and highest major, and a release it leaves empty), its
+`426` listing them over TCP, so the side to update is named. Machines of
+different majors meet through one relay, each told everything in its own
+connection's major. The bytes a key signs, a take-over's HMAC, a place's
+hash and the TLS export label are never encoded by either major, so they
+never change with one.
+Why: postcard's positional encoding made every change a new version that
+both ends had to agree on, and a relay is released apart from the
+machines that use it; additions that need no version let either be
+updated whenever it is, and the relay protocol follows the same flow as
+every other Yori protocol. Consequences: the schemas, their generated
+code, the capability registry and the last release's baseline are in the
+repository, and a release commit records its baseline (`just
+schema-baseline`); golden bytes of every release are kept in
+`crates/relay-protocol/golden/<release>/` and read by every later build.

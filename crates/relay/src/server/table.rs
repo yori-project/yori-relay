@@ -31,6 +31,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use yori_relay_protocol::capabilities::Capabilities;
 use yori_relay_protocol::frame::{DialId, DialRefused, FromRelay, ListenRefused, MAX_PLACE_DIALS, PlaceDial};
 use yori_relay_protocol::key::Key;
 use yori_relay_protocol::link::Sender;
@@ -65,6 +66,10 @@ pub(crate) struct Holder {
     pub ending: Ending,
     /// Its transport connection's slot in the relay's admission.
     pub admission: Entry,
+    /// What its machine said in its proof it can do (none in legacy): what
+    /// a protocol major adds is said to it only where these list it.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no capability is registered yet, so none decides what is said"))]
+    pub capabilities: Capabilities,
 }
 
 /// A dial as it was asked for.

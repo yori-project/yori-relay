@@ -15,7 +15,6 @@
 //! can't have a machine sign something that means anything elsewhere.
 
 use crate::key::{Key, SIGNATURE, Signer};
-use serde::{Deserialize, Serialize};
 
 /// The label the TLS session's keying material is exported under (RFC
 /// 8446, 7.5), with no context.
@@ -59,7 +58,7 @@ const LABEL: &[u8] = b"yori relay key proof 2\0";
 /// How a machine knows the relay it proves a key to, as it checked the
 /// relay's certificate. A relay takes a proof only for
 /// itself.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KnownAs {
     /// By a name its certificate is for, which trusted roots vouch for.
     Name(String),

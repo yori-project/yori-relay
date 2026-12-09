@@ -10,8 +10,9 @@ use crate::by_hand::waiting::WAIT;
 use crate::server::Timers;
 use std::sync::Arc;
 use std::time::Duration;
-use yori_relay_protocol::frame::{ALPN, FromRelay, MAX_PACKET, ToRelay};
+use yori_relay_protocol::frame::{FromRelay, MAX_PACKET, ToRelay};
 use yori_relay_protocol::handshake::check::Check;
+use yori_relay_protocol::major::{SPOKEN, quic_names};
 
 fn quick_to_give_up() -> Timers {
     Timers { proved_within: Duration::from_millis(300), ..Timers::default() }
@@ -31,7 +32,8 @@ async fn a_quic_connection_that_lets_no_stream_open_is_given_up_in_the_same_time
     let relay = TestRelay::with(None, quick_to_give_up()).await;
     // A machine's own TLS, with a transport that allows the relay no
     // stream: the relay can't even send its challenge.
-    let tls = yori_relay_protocol::handshake::check::tls(&Check::Pinned(relay.relay.pin()), ALPN).unwrap();
+    let tls =
+        yori_relay_protocol::handshake::check::tls(&Check::Pinned(relay.relay.pin()), quic_names(&SPOKEN)).unwrap();
     let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls).unwrap();
     let mut config = quinn::ClientConfig::new(Arc::new(crypto));
     let mut transport = quinn::TransportConfig::default();
@@ -47,9 +49,9 @@ async fn a_quic_connection_that_lets_no_stream_open_is_given_up_in_the_same_time
 }
 
 #[tokio::test]
-async fn quic_speaks_the_relay_protocols_alpn_alone() {
+async fn quic_speaks_the_relay_protocols_names_alone() {
     let relay = TestRelay::with(None, Timers::default()).await;
-    let connect = async |alpn: &[u8]| {
+    let connect = async |alpn: Vec<Vec<u8>>| {
         let tls = yori_relay_protocol::handshake::check::tls(&Check::Pinned(relay.relay.pin()), alpn).unwrap();
         let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls).unwrap();
         let config = quinn::ClientConfig::new(Arc::new(crypto));
@@ -57,8 +59,8 @@ async fn quic_speaks_the_relay_protocols_alpn_alone() {
         let connecting = endpoint.connect_with(config, relay.relay.udp_addr(), "relay.invalid").unwrap();
         tokio::time::timeout(WAIT, connecting).await.unwrap()
     };
-    assert!(connect(ALPN).await.is_ok());
-    assert!(connect(yori_relay_protocol::upgrade::ALPN).await.is_err(), "QUIC took HTTP's ALPN");
+    assert!(connect(quic_names(&SPOKEN)).await.is_ok());
+    assert!(connect(vec![yori_relay_protocol::upgrade::ALPN.to_vec()]).await.is_err(), "QUIC took HTTP's ALPN");
 }
 
 #[tokio::test]
@@ -80,7 +82,8 @@ async fn a_listener_that_goes_silent_is_given_up_and_its_place_is_free() {
 #[tokio::test]
 async fn a_whole_packet_fits_one_datagram_once_the_path_is_known_to_carry_it() {
     let relay = TestRelay::with(None, Timers::default()).await;
-    let tls = yori_relay_protocol::handshake::check::tls(&Check::Pinned(relay.relay.pin()), ALPN).unwrap();
+    let tls =
+        yori_relay_protocol::handshake::check::tls(&Check::Pinned(relay.relay.pin()), quic_names(&SPOKEN)).unwrap();
     let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls).unwrap();
     let mut config = quinn::ClientConfig::new(Arc::new(crypto));
     config.transport_config(Arc::new(yori_relay_protocol::transport::transport(false).unwrap()));

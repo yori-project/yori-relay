@@ -38,9 +38,12 @@ touches.
   release also speaks the major before it. Within a major the protocol
   changes only by addition: a released field, kind or capability keeps its
   meaning, and the schema check in `just check` refuses anything else
-  (`docs/protocol.md`).
+  (`docs/protocol.md`, "Protocol majors"; D35). The protocol of release
+  0.1.0 is **legacy**, frozen and held to its golden bytes: never change
+  `crates/relay-protocol/src/legacy` or a golden file.
   `just released` runs this build's relay with daemons of published
-  releases, which must keep working through it.
+  releases, which must keep working through it, and this build's machine
+  end with the relay's published releases.
 - **Clean implementation (D12).** Build from these docs. Don't copy code,
   text, names, icons or visual design from other products, and don't name
   other products in code or docs.
@@ -55,8 +58,9 @@ touches.
 - **This repository stands alone.** It uses another repository only as a
   published package, a crate by its name and version or a released
   program, never by a path or link into its files: say what it needs in
-  words. Its end-to-end test takes the daemons of published releases, and
-  checks them itself.
+  words. Its end-to-end test takes the daemons of published releases and
+  the relay's own, and checks them itself; the schema tool, `yori-schema`,
+  is the published program at the version `just/relay.just` pins.
 - **Cite only what this repository holds**: its own gates, designs,
   roadmap tasks and decisions. A record that isn't here is restated in
   words, with its reason.
@@ -67,15 +71,20 @@ touches.
 just build          # cargo build, after installing the pinned Zig (`just zig`)
 just test           # unit and integration tests, in a capped scope on Linux
 just quick          # while working: fmt, clippy and tests for the crates changed since main
-just check          # fmt check, clippy -D warnings, tests, cargo deny, what each crate may reach: once before merging
-just released       # this build's relay with daemons of published releases, fetched
+just check          # fmt check, clippy -D warnings, tests, cargo deny, what each crate may reach, the schemas: once before merging
+just released       # this build's relay with daemons of published releases, and its machine end with released relays, fetched
+just protos         # the code generated from the relay protocol's schemas and capability registry
+just schema-baseline   # at a release, before its tag: its schemas become the baseline the next is checked against
+just schema-release <tag>  # what the release checks, rehearsed: these schemas as the release after <tag>
 just server-builds  # the static Linux builds of yori-relay
 just worktree ../yori-relay-<task> <branch> [base]   # a worktree for a task, ready to build at once
 ```
 
 `just check` also holds the relay's crates to what each may reach: the
 relay and its program depend on no Yori crate but the relay protocol,
-which depends on none, and `yori-zig` reaches no Yori crate.
+which depends on none, and `yori-zig` reaches no Yori crate. And it runs
+`yori-schema check`, which needs the pinned version installed: `cargo
+install --locked yori-schema@0.1.1`.
 
 **One integration test binary for each crate.** Every file in a crate's
 `tests/` is a module of `tests/main.rs`: a new test file needs its `mod`
@@ -108,9 +117,9 @@ features for that package alone and builds everything it reaches again)
 (`docs/engineering/testing.md`, "One build").
 
 `cargo fmt --all` fixes formatting. The toolchain is pinned in
-`rust-toolchain.toml`; cargo-deny, cargo-nextest and just, at the pinned
-versions, come from
-`cargo install --locked cargo-deny@0.20.2 cargo-nextest@0.9.151 just@1.45.0`.
+`rust-toolchain.toml`; cargo-deny, cargo-nextest, just and yori-schema,
+at the pinned versions, come from
+`cargo install --locked cargo-deny@0.20.2 cargo-nextest@0.9.151 just@1.45.0 yori-schema@0.1.1`.
 sccache is recommended (`cargo install --locked sccache`): with it, every
 cargo command compiles through it (`.cargo/config.toml`'s
 `build.rustc-wrapper`; `YORI_SCCACHE=0` turns it off), so compiled

@@ -17,37 +17,109 @@ keys through it. The relay reads none of what it
 passes. It is apart from the client protocol: nothing here changes
 `PROTOCOL_VERSION`. The daemon's `yori-net` puts QUIC over this.
 
-**Frames change by shape, never by a version**.
-Relays and daemons are released apart, and a relay has no say in what
-daemons speak: it refuses a machine only for a proof that fails or at its
-limits (below).
-- A new ability is a new kind of `ToRelay` or `FromRelay`, after the
-  last. A kind released never changes its fields, and neither does any
-  type inside a frame: `Wire`'s variants, `Refused`, `ListenRefused`,
-  `DialRefused`, `PlaceDial`, `KnownAs`, a take-over's claim, a secret
-  and a dial's number.
-- `Prove` and `Challenge` keep their `version`, always 2: relays of
-  0.4.38 refuse a proof that says another. Nothing else reads it, and a
-  machine goes on with a relay whatever its challenge says.
-- A relay answers a proved machine's control frame of a kind it doesn't
-  know with `NotUnderstood { kind }`, and the connection goes on. A frame
-  of a kind it knows that can't be read still ends the connection.
-- A machine passes over a frame of a kind it doesn't know, from its
-  relay, and goes on, as a client passes over a message it can't read.
-  Machines of 0.4.38 end the connection on one instead. So while those
-  are served, a relay sends a kind after `Place` only in answer to a kind
-  the machine sent: a notice sent unasked waits until they no longer are,
-  or goes only to a machine that has itself sent a kind 0.4.38 lacks.
-- A relay of 0.4.38 ends a connection that sends a kind it doesn't know,
-  dropping its place at once, so the hosted relay is updated before any
-  machine sends a new kind; the design of the first new kind says how a
-  machine falls back.
+**Protocol majors** (D35). Relays and daemons are released apart, and a
+relay has no say in what daemons speak: it refuses a machine only for a
+proof that fails or at its limits (below). So a connection speaks one
+**protocol major**, settled as it opens, before its first frame, and kept
+for its life:
+
+- **Legacy** (major 0): the protocol of release 0.1.0, which the relay
+  deployed then and the machines of Yori 0.1.1 speak. This release speaks
+  it byte for byte as 0.1.0 does, its frames frozen, held to 0.1.0's own
+  bytes (`crates/relay-protocol/golden/0.1.0/`), until the first release
+  after major 2 ships drops it.
+- **Major 1**: the frames in Protocol Buffers, from the schemas in
+  `crates/relay-protocol/proto` (package `yori.relay.m1`), with
+  capabilities (below).
+
+Within a major the protocol changes only by addition: a new field, kind,
+refusal reason or capability changes no number and no branch on a
+version, and nothing released is removed or renumbered (`yori-schema
+check`, in `just check`, holds major 1's schemas to it). A change that
+can't be an addition is a new major. Each end speaks every major from
+its oldest to its newest, and the newest both speak is settled, with no
+retry:
+
+- **Over QUIC**, by the TLS application protocol names. A relay and a
+  machine both list `yori-relay/1`, `yori-relay`, `yori-majors`, in that
+  order; the TLS library takes the first of the relay's names the machine
+  offered. `yori-relay` is legacy's name, the only one the relay deployed
+  then and 0.1.1's machines list, so they settle legacy with this release
+  and this release with them. `yori-majors` is settled only when no major
+  is in common: the relay then opens its one stream and writes the
+  **majors answer** as its first and only bytes, finishes the stream, and
+  closes the connection once the machine has (or after 1 s): a big-endian
+  `u32` length, `YORI`, the lowest and the highest major it speaks (a byte
+  each, legacy 0), a big-endian `u16` length and a release in UTF-8, at
+  most 64 bytes, which the relay always sends empty (anyone may ask before
+  proving a key; the majors alone name the side to update). A machine
+  refuses a length over 72. Such a connection counts against the relay's
+  limits as any other, and proves nothing.
+- **Over TCP**, by the request's `Upgrade` (below): a machine asks for
+  `yori-relay/1, yori-relay`, and the relay answers `101` naming the
+  newest it speaks among those asked, whatever their order. A machine
+  takes a `101` only when it names exactly one protocol, one it asked
+  for. Asked for none it speaks (or nothing), the relay answers `426
+  Upgrade Required`, its `Upgrade` listing the majors it speaks, newest
+  first; a machine reads `yori-relay` as major 0 and `yori-relay/<n>` as
+  major n, and passes over any other token.
+
+So the side to update is named plainly: a machine that speaks only majors
+newer than the relay's says the relay needs updating, and one that speaks
+only older ones that it does. Once a release no longer speaks legacy, a
+relay that speaks only legacy answers it QUIC's `no_application_protocol`,
+or a `426` listing `yori-relay` alone: "the relay speaks only legacy:
+update the relay".
+
+Machines of different majors meet through one relay: its table (places,
+dials, limits) is the same for every major, and each connection is told
+everything in its own connection's major, a dial, its packets and a
+take-over across majors included (a take-over's claim is bytes from TLS
+and an HMAC, not an encoding). The bytes a key signs or a place's secret
+is proved by never pass through either encoding: the key proof, the
+take-over's HMAC, a place's hash and the TLS export label (below) are
+the same in every major.
+
+**What a newer end adds**, and how each major tells it:
+
+- **Legacy**: a new kind was one after the last. A relay answers a proved
+  machine's control frame of a kind past its last with `NotUnderstood {
+  kind }`, and the connection goes on; a machine passes over one from its
+  relay. `Prove` and `Challenge` carry `version`, always 2, which nothing
+  reads. The relays of 0.4.38 refused a proof of another version with
+  `Refused(Version)`, which this release reads as a reason it doesn't know.
+- **Major 1**: a field this end doesn't know is passed over. A `ToRelay`
+  or `FromRelay` whose `oneof` arrives unset is a kind this end doesn't
+  know: before a proof it is `Refused(NotProved)`; after it the relay
+  answers `NotUnderstood { field }`, the kind's field number (found by
+  reading the frame's tags once more), and the connection goes on; a
+  machine passes over one. A refusal reason this end doesn't know (or
+  none, 0) is "refused for a reason this release doesn't know", and the
+  connection goes on as that refusal's frame says. A `RelayFrame` with
+  neither a control frame nor a packet, a kind this end knows missing what
+  it needs (an address, 32 bytes of a key, a nonce, a secret or a pin), or
+  a value out of range (an address of other than 4 or 16 bytes, a port
+  past 16 bits, `keeps_place` past 16 bits) ends the connection, as bytes
+  that are no frame do. So a new kind of place dial (`PlaceDial`'s
+  `oneof`) or of naming a relay (`KnownAs`'s) is no new frame: an end
+  that doesn't know it finds its frame missing what it needs and ends the
+  connection. Such a kind is sent only where the other end's capabilities
+  list it.
+- **Capabilities** (major 1 only): what each end says it can do,
+  `Challenge`'s the relay's and `Prove`'s the machine's, at most 16 names
+  of at most 32 bytes of UTF-8 each, from the registry
+  (`crates/relay-protocol/capabilities.toml`, which has none yet). Each
+  end uses new behaviour only where the other lists it, so a machine
+  sends only what its relay lists, and `NotUnderstood` still means a
+  mistake. A `Prove` past those bounds is refused `NotProved`; a machine
+  ends the connection on such a `Challenge`. Legacy has none.
 
 **Reaching a relay.** A relay serves UDP and TCP on one port number, 443
 unless its address gives another. A machine holds
 one connection to it:
 
-- **QUIC over UDP**, ALPN `yori-relay`. The relay opens the connection's
+- **QUIC over UDP**, the major settled by its application protocol name
+  (above). The relay opens the connection's
   one bidirectional stream; a machine opens none. Every connection's
   address is validated (a retry) before it counts for anything. The
   connection starts at a UDP payload of 1232 bytes, which fits the
@@ -66,15 +138,17 @@ one connection to it:
   GET /yori-relay HTTP/1.1
   Host: relay.example.org
   Connection: Upgrade
-  Upgrade: yori-relay
+  Upgrade: yori-relay/1, yori-relay
   ```
 
   (`Host` with `:port` when it isn't 443). The relay answers `HTTP/1.1 101
-  Switching Protocols` with `Connection: Upgrade` and `Upgrade:
-  yori-relay`, and the frames follow at once, both ways. Anything else is
+  Switching Protocols` with `Connection: Upgrade` and `Upgrade:` naming
+  the major it settled (above), and that major's frames follow at once,
+  both ways. Anything else is
   answered as a web server answers what it doesn't serve, and closed:
   `404` for another path or method, `426 Upgrade Required` (with
-  `Upgrade: yori-relay`) for the path without the upgrade, `400` for
+  `Upgrade: yori-relay/1, yori-relay`) for the path without the upgrade
+  or asking for no major the relay speaks, `400` for
   what isn't a request, as soon as a byte no head holds (a control
   character) comes, before it ends a line. A head (the request's or the
   answer's lines and headers) is at most 8 KiB and 32 headers: one that
@@ -85,7 +159,7 @@ one connection to it:
   first, 32 headers and its end), not for each byte. All of it is inside
   TLS that the relay ends, so from outside a
   firewall that doesn't decrypt sees ordinary HTTPS on 443, and nobody
-  on the way sees the upgrade (`yori-relay` stays its name). Each transport speaks its own ALPN alone: QUIC the relay
+  on the way sees the upgrade (`yori-relay` stays its name). Each transport speaks its own application protocol names alone: QUIC the relay
   protocol's, TCP HTTP/1.1's (or none, which HTTP takes to mean
   HTTP/1.1); TLS that offers only the other's is refused in its
   handshake.
@@ -166,14 +240,22 @@ only what is true of each case:
 | `AddressAtLimit` | The relay refused the proof: the address, or a range of addresses it is in, has as many proved connections as it allows | That, counting every machine behind it |
 | `ProofRefused` | Over UDP, the relay didn't take the proof | That |
 | `Unreachable` | Anything else answered over UDP (a refusal TCP didn't confirm, a certificate that fails there too, a close, a stream that never came), or TCP failed another way (a `503` without the relay's own header is anything on the way answering, said with its status); and a certificate past its dates over UDP with one over TCP that isn't the relay's, since the second may be a network reading the traffic, which the first, shown before anything proved its key, never hides | What each transport said |
-| `Failed` | The relay broke the protocol (no challenge; a refusal for a version, which no relay sends to this build; `NotTakenOver` to a proof that took nothing over), or the machine's own setup failed | What it was |
+| `Failed` | The relay broke the protocol (no challenge; a challenge listing capabilities past their bounds; `NotTakenOver` to a proof that took nothing over), or the machine's own setup failed | What it was |
 
 **Frames.** The stream carries frames, each a length (4 bytes,
-big-endian, at most 1264) and a postcard value (D5):
+big-endian, at most 1264, in every major) and the frame, as the
+connection's major encodes it: in legacy a postcard value, in major 1 a
+`RelayFrame`:
 
 ```
-Wire = Control(frame) | Packet { dial: u32, packet: bytes }
+legacy:  Wire = Control(frame) | Packet { dial: u32, packet: bytes }
+major 1: RelayFrame { oneof frame { bytes control = 1; Packet packet = 2 } }
+         Packet { uint32 dial = 1; bytes packet = 2 }
 ```
+
+In major 1 `control` holds a `ToRelay` or a `FromRelay`, each a `oneof`
+of the kinds below, its fields as the tables say; an address is `bytes
+ip` (4 or 16) and `uint32 port`.
 
 A **packet** is one QUIC packet of the connection between two device
 keys, at most 1200 bytes, never empty. Over QUIC it goes in a datagram
@@ -188,11 +270,11 @@ its closes so. A
 relay passes a packet on the way it came, so one that came on the
 stream reaches the far end on the stream. A packet that is empty or
 over 1200 bytes is passed over. A control frame of a kind this end
-doesn't know (it starts with `Wire`'s 0, then a kind's number past this
-end's last, read as postcard reads every number) is not read further: a
-relay answers it `NotUnderstood`, and a machine passes over it. Any
-other frame that doesn't decode, or has bytes after it, ends the
-connection.
+doesn't know (in legacy it starts with `Wire`'s 0, then a kind's number
+past this end's last, read as postcard reads every number; in major 1
+its `oneof` is unset) is not read further: a relay answers it
+`NotUnderstood`, and a machine passes over it. Any other frame that
+doesn't decode, or has bytes after it, ends the connection.
 
 Control frames are never dropped while a connection lasts. An end that
 lets 256 of them wait unread isn't reading: the other end hangs up, so
@@ -208,7 +290,7 @@ A machine says (`ToRelay`):
 
 | Frame | Meaning |
 |---|---|
-| `Prove { version: u16, key: [u8; 32], relay: KnownAs, signature, takes_over: Option<{ place: [u8; 32], proof: [u8; 32], number: u32 }> }` | This connection is this device key's, for the relay known as `relay` (below), and with `takes_over`, it takes over the place of that key named `place`, whose secret `proof` proves, as that machine's take-over `number` ("Taking a connection over", below). |
+| `Prove { key: [u8; 32], relay: KnownAs, signature, takes_over: Option<{ place: [u8; 32], proof: [u8; 32], number: u32 }>, capabilities }` | This connection is this device key's, for the relay known as `relay` (below), and with `takes_over`, it takes over the place of that key named `place`, whose secret `proof` proves, as that machine's take-over `number` ("Taking a connection over", below); `capabilities` are the machine's, in major 1 (legacy's `Prove` has `version: u16` first instead, always 2). |
 | `Listen` | Receive the dials made to this connection's key. |
 | `Dial { ask: u32, to: [u8; 32] }` | Reach whoever listens for the key `to`. `ask` comes back with the answer. |
 | `Cancel { ask }` | Never mind the dial asked for with `ask`, if it isn't open yet. |
@@ -222,9 +304,9 @@ A relay says (`FromRelay`):
 
 | Frame | Meaning |
 |---|---|
-| `Challenge { version: u16, nonce: [u8; 32] }` | A connection's first frame, always the first variant, of this shape. Its `version` is always 2, and a machine goes on whatever it says. |
+| `Challenge { nonce: [u8; 32], capabilities }` | A connection's first frame, always the first kind, of this shape: `capabilities` are the relay's, in major 1 (legacy's has `version: u16` first instead, always 2, which a machine doesn't read). |
 | `Proved { address, secret: [u8; 32], keeps_place: u16 }` | The key is proved, and any place it took over is this connection's now; `address` is where the relay sees this machine, `secret` this connection's, for a later one to take it over by, and `keeps_place` the seconds the relay keeps a quiet place ("When a holder goes", below), which a machine takes as no less than 30 and no more than 600 whatever it says. |
-| `Refused(why)` | The proof wasn't taken: `Version { relay }` (said by relays of 0.4.38 to a proof of another version, and never since), `NotProved`, `TooManyConnections` (the key's), `TooManyFromAddress` (the proved connections of an address or a range it is in), `NotTakenOver` (no connection of that key with that secret is there, or none a take-over of that number may take), in that order on the wire. The relay then hangs up. |
+| `Refused(why)` | The proof wasn't taken: `NotProved`, `TooManyConnections` (the key's), `TooManyFromAddress` (the proved connections of an address or a range it is in), `NotTakenOver` (no connection of that key with that secret is there, or none a take-over of that number may take). In legacy they follow `Version { relay }` on the wire (said by relays of 0.4.38 to a proof of another version, and never since); in major 1 they are numbered from 1. The relay then hangs up. |
 | `Listening`, `NotListening(AlreadyListening)` | The answer to `Listen`. |
 | `Dialed { ask, dial }` | The dial is open: packets pass, named `dial`. |
 | `NotDialed { ask, why }` | `NobodyListening`, `AlreadyDialed`, `TooManyMachines`, `TooManyDials`, `ListenerBusy`, `NoAnswer`. |
@@ -232,8 +314,8 @@ A relay says (`FromRelay`):
 | `Ended { dial }` | The other end of a dial is done with it, or gone. |
 | `Limiting` | This key is past the relay's limits: its packets are held back. At most once a minute. |
 | `Pong { address }` | Where the relay sees this machine now. |
-| `Place { listening, dials: [Asked { ask, dial, open } \| Arrived { dial, address, open }], more }` | Said right after a take-over's `Proved`: what the place has, as it is then, in frames of at most 32 dials, the last with `more: false` ("Taking a connection over", below). Only then: a machine ends a connection on which one comes at any other time, or that says a place has more than 1024 dials. |
-| `NotUnderstood { kind: u32 }` | To a proved machine holding its place: it sent a control frame of `kind`, which this relay doesn't know. The connection goes on. Only in answer: this build sends no kind a relay of 0.4.38 doesn't know, so a machine of this build ends the connection on hearing it. |
+| `Place { listening, dials: [Asked { ask, dial, open } \| Arrived { dial, address, open }], more }` | Said right after a take-over's `Proved`: what the place has, as it is then, in frames of at most 32 dials in legacy, and in major 1 as many as a frame holds by their encoded size, the last with `more: false` ("Taking a connection over", below). Only then: a machine ends a connection on which one comes at any other time, or that says a place has more than 1024 dials. |
+| `NotUnderstood { kind: u32 }` | To a proved machine holding its place: it sent a control frame of `kind`, which this relay doesn't know: in legacy the kind's number, in major 1 its field number, sent as `field`. The connection goes on. Only in answer: this build sends no kind a relay of 0.4.38 doesn't know, so a machine of this build ends the connection on hearing it. |
 
 **Proving a key**. The relay's first frame is
 a challenge of 32 random bytes. The machine answers with its device key,
@@ -259,7 +341,7 @@ Until a proof is taken the relay takes no other frame and passes
 nothing: anything else first, a signature that isn't that key's over
 this connection's challenge and session, or a relay that isn't this one
 is `Refused(NotProved)`, a frame of a kind the relay doesn't know among
-them; whatever version a proof says, it is taken. One time, 10 s, covers a connection's
+them, and so is a proof listing capabilities past their bounds. One time, 10 s, covers a connection's
 handshake, its request over TCP and its proof: one that hasn't proved a
 key by then, wherever it stalled, is hung up on and its slot given
 back. A proved connection that proves again is hung up on. A connection

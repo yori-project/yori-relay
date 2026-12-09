@@ -1,8 +1,9 @@
-//! A published Yori release's `yori` for this system, fetched and checked:
-//! its signed list (`SHA256SUMS`, whose signature `SHA256SUMS.minisig` must
-//! be the release key's and say `yori <version> <commit>`), then the build,
-//! against the list's SHA-256. Fetched once into
-//! `${XDG_CACHE_HOME:-~/.cache}/yori-relay/daemon-releases/<version>/`,
+//! A published release's program for this system, fetched and checked: Yori's
+//! `yori` ([`YORI`]) or the relay's own `yori-relay` ([`RELAY`]). First its
+//! signed list (`SHA256SUMS`, whose signature `SHA256SUMS.minisig` must be
+//! the release key's and say `<program> <version> <commit>`), then the
+//! build, against the list's SHA-256. Fetched once into
+//! `${XDG_CACHE_HOME:-~/.cache}/yori-relay/<program's folder>/<version>/`,
 //! each file under a temporary name renamed into place once it checks, and
 //! checked again on every use.
 //!
@@ -16,8 +17,25 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Where Yori's joint releases are published: the app's repository's.
-const RELEASES: &str = "https://github.com/yori-project/yori/releases";
+/// A program whose releases are fetched: where they are published, the
+/// name their signatures say, and the folder of the cache they are kept in.
+pub struct Program {
+    releases: &'static str,
+    name: &'static str,
+    cache: &'static str,
+}
+
+/// Yori's joint releases, published in the app's repository: their `yori`
+/// runs the daemon.
+pub const YORI: Program =
+    Program { releases: "https://github.com/yori-project/yori/releases", name: "yori", cache: "daemon-releases" };
+
+/// The relay's own releases.
+pub const RELAY: Program = Program {
+    releases: "https://github.com/yori-project/yori-relay/releases",
+    name: "yori-relay",
+    cache: "relay-releases",
+};
 
 /// The key releases are signed with, minisign's format: its key line second.
 const KEY: &str = include_str!("../release.pub");
@@ -26,19 +44,22 @@ const KEY: &str = include_str!("../release.pub");
 const SUMS: &str = "SHA256SUMS";
 const SIGNATURE: &str = "SHA256SUMS.minisig";
 
-/// The program a joint release's signature names.
-const PROGRAM: &str = "yori";
-
 /// The longest a fetch may take.
 const FETCH_SECONDS: &str = "300";
 
-/// This system's build, where a Yori release runs.
+/// This system's build, where a Yori release runs, and a relay's.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub const BUILD: &str = "yori-linux-x86_64";
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub const RELAY_BUILD: &str = "yori-relay-linux-x86_64";
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 pub const BUILD: &str = "yori-linux-aarch64";
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+pub const RELAY_BUILD: &str = "yori-relay-linux-aarch64";
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const BUILD: &str = "yori-macos-aarch64";
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const RELAY_BUILD: &str = "yori-relay-macos-aarch64";
 
 /// Which release: a version, or the latest.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,85 +68,95 @@ pub enum Which {
     Version(String),
 }
 
-/// A release's `yori` for this system, checked: its version, as its
+/// A release's program for this system, checked: its version, as its
 /// signature says, and where it is.
 pub struct Released {
     pub version: String,
-    pub yori: PathBuf,
+    pub path: PathBuf,
 }
 
-/// `which` release's `yori` for this system (`build`), fetched and checked.
-/// The latest is resolved once, by the version its signature says, and
-/// fetched by that version, so a release published meanwhile can't mix two.
-pub async fn fetched(which: &Which, build: &str) -> Result<Released> {
-    let cache = cache()?;
+/// `which` release of `program` for this system (`build`), fetched and
+/// checked. The latest is resolved once, by the version its signature says,
+/// and fetched by that version, so a release published meanwhile can't mix
+/// two.
+pub async fn fetched(program: &Program, which: &Which, build: &str) -> Result<Released> {
+    let cache = cache(program)?;
     let version = match which {
         Which::Version(version) => version.clone(),
-        Which::Latest => latest_version(&cache).await?,
+        Which::Latest => latest_version(program, &cache).await?,
     };
-    let dir = cache.join(&version);
+    let release = Release { program, version };
+    let dir = cache.join(&release.version);
     tokio::fs::create_dir_all(&dir).await.with_context(|| format!("making {}", dir.display()))?;
-    let list = signed_list(&version, &dir).await?;
-    let yori = kept_or_fetched(&version, &list, build, &dir).await?;
-    tokio::fs::set_permissions(&yori, std::fs::Permissions::from_mode(0o755)).await?;
-    Ok(Released { version, yori })
+    let list = signed_list(&release, &dir).await?;
+    let path = kept_or_fetched(&release, &list, build, &dir).await?;
+    tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).await?;
+    Ok(Released { version: release.version, path })
 }
 
-/// Where `file` of `which` release is fetched from.
-fn address(which: &Which, file: &str) -> String {
+/// One release of a program, by its version.
+struct Release<'a> {
+    program: &'a Program,
+    version: String,
+}
+
+/// Where `file` of `which` release of `program` is fetched from.
+fn address(program: &Program, which: &Which, file: &str) -> String {
+    let releases = program.releases;
     match which {
-        Which::Latest => format!("{RELEASES}/latest/download/{file}"),
-        Which::Version(version) => format!("{RELEASES}/download/v{version}/{file}"),
+        Which::Latest => format!("{releases}/latest/download/{file}"),
+        Which::Version(version) => format!("{releases}/download/v{version}/{file}"),
     }
 }
 
-/// Where fetched releases are kept between runs.
-fn cache() -> Result<PathBuf> {
+/// Where `program`'s fetched releases are kept between runs.
+fn cache(program: &Program) -> Result<PathBuf> {
     let base = match std::env::var_os("XDG_CACHE_HOME") {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
         _ => PathBuf::from(std::env::var_os("HOME").context("no HOME to keep a release under")?).join(".cache"),
     };
-    Ok(base.join("yori-relay").join("daemon-releases"))
+    Ok(base.join("yori-relay").join(program.cache))
 }
 
-/// The version the latest release's signature says. Not yet trusted: the
-/// list of that version is checked after.
-async fn latest_version(cache: &Path) -> Result<String> {
+/// The version the signature of `program`'s latest release says. Not yet
+/// trusted: the list of that version is checked after.
+async fn latest_version(program: &Program, cache: &Path) -> Result<String> {
     tokio::fs::create_dir_all(cache).await.with_context(|| format!("making {}", cache.display()))?;
     let fetching = Fetching::in_folder(cache).await?;
     let signature = fetching.0.join(SIGNATURE);
-    fetch(&address(&Which::Latest, SIGNATURE), &signature)
+    fetch(&address(program, &Which::Latest, SIGNATURE), &signature)
         .await
         .context("the latest release can't be known without fetching its signature")?;
     let text = tokio::fs::read_to_string(&signature).await?;
     let comment = decoded(&text)?.trusted_comment().to_string();
     match comment.split_whitespace().collect::<Vec<_>>()[..] {
-        [PROGRAM, version, ..] => Ok(version.to_string()),
-        _ => bail!("the latest release's signature doesn't say a version of {PROGRAM} ({comment:?})"),
+        [name, version, ..] if name == program.name => Ok(version.to_string()),
+        _ => bail!("the latest release's signature doesn't say a version of {} ({comment:?})", program.name),
     }
 }
 
-/// Release `version`'s list, each build's SHA-256 by name: from `dir` when
-/// it is kept there and still checks, else fetched and renamed into place.
-async fn signed_list(version: &str, dir: &Path) -> Result<Vec<(String, String)>> {
-    if let Ok(list) = checked_in(version, dir).await {
+/// `release`'s list, each build's SHA-256 by name: from `dir` when it is
+/// kept there and still checks, else fetched and renamed into place.
+async fn signed_list(release: &Release<'_>, dir: &Path) -> Result<Vec<(String, String)>> {
+    if let Ok(list) = checked_in(release, dir).await {
         return Ok(list);
     }
     let fetching = Fetching::in_folder(dir).await?;
+    let version = &release.version;
     for file in [SUMS, SIGNATURE] {
-        let url = address(&Which::Version(version.to_string()), file);
+        let url = address(release.program, &Which::Version(version.clone()), file);
         fetch(&url, &fetching.0.join(file)).await.with_context(|| format!("release {version} couldn't be fetched"))?;
     }
-    let list = checked_in(version, &fetching.0).await?;
+    let list = checked_in(release, &fetching.0).await?;
     fetching.renamed_into(dir, &[SUMS, SIGNATURE]).await?;
     Ok(list)
 }
 
-/// The list in `dir`, checked with the release key as release `version`'s.
-async fn checked_in(version: &str, dir: &Path) -> Result<Vec<(String, String)>> {
+/// The list in `dir`, checked with the release key as `release`'s.
+async fn checked_in(release: &Release<'_>, dir: &Path) -> Result<Vec<(String, String)>> {
     let sums = tokio::fs::read(dir.join(SUMS)).await?;
     let signature = tokio::fs::read_to_string(dir.join(SIGNATURE)).await?;
-    checked(&release_key()?, version, &sums, &signature)
+    checked(&release_key()?, release, &sums, &signature)
 }
 
 /// The key every published release is signed with: this crate's copy.
@@ -134,20 +165,21 @@ fn release_key() -> Result<minisign_verify::PublicKey> {
     minisign_verify::PublicKey::from_base64(key).map_err(|e| anyhow!("release.pub's key: {e}"))
 }
 
-/// `sums` checked against `signature` with `key`, as release `version` of
-/// `yori`: each build's SHA-256 and name.
+/// `sums` checked against `signature` with `key`, as `release`: each
+/// build's SHA-256 and name.
 fn checked(
     key: &minisign_verify::PublicKey,
-    version: &str,
+    release: &Release<'_>,
     sums: &[u8],
     signature: &str,
 ) -> Result<Vec<(String, String)>> {
     let signature = decoded(signature)?;
     key.verify(sums, &signature, false).map_err(|e| anyhow!("{SUMS} isn't signed by the release key: {e}"))?;
     let comment = signature.trusted_comment();
+    let (name, version) = (release.program.name, &release.version);
     match comment.split_whitespace().collect::<Vec<_>>()[..] {
-        [PROGRAM, said, _commit] if said == version => {}
-        _ => bail!("{SUMS} is signed as {comment:?}, not as release {version} of {PROGRAM}"),
+        [program, said, _commit] if program == name && said == version => {}
+        _ => bail!("{SUMS} is signed as {comment:?}, not as release {version} of {name}"),
     }
     listed(sums)
 }
@@ -170,9 +202,10 @@ fn listed(sums: &[u8]) -> Result<Vec<(String, String)>> {
     text.lines().filter(|line| !line.trim().is_empty()).map(line_of).collect()
 }
 
-/// The build `name` of release `version`: from `dir` when it is kept there
-/// and matches `list`, else fetched, checked and renamed into place.
-async fn kept_or_fetched(version: &str, list: &[(String, String)], name: &str, dir: &Path) -> Result<PathBuf> {
+/// The build `name` of `release`: from `dir` when it is kept there and
+/// matches `list`, else fetched, checked and renamed into place.
+async fn kept_or_fetched(release: &Release<'_>, list: &[(String, String)], name: &str, dir: &Path) -> Result<PathBuf> {
+    let version = &release.version;
     let want = list.iter().find(|(_, file)| file == name).map(|(sha, _)| sha.clone());
     let want = want.with_context(|| format!("release {version} has no {name}"))?;
     let kept = dir.join(name);
@@ -181,7 +214,7 @@ async fn kept_or_fetched(version: &str, list: &[(String, String)], name: &str, d
     }
     let fetching = Fetching::in_folder(dir).await?;
     let fetched = fetching.0.join(name);
-    fetch(&address(&Which::Version(version.to_string()), name), &fetched).await?;
+    fetch(&address(release.program, &Which::Version(version.clone()), name), &fetched).await?;
     let got = sha256_of(&fetched).await?;
     if got != want {
         bail!("{name} of release {version} has SHA-256 {got}, not the signed {want}");

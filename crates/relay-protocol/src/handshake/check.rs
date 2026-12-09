@@ -27,11 +27,12 @@ pub enum Check {
     Pinned(Pin),
 }
 
-/// The TLS a machine speaks to a relay under `check`, offering `alpn`
-/// (the relay protocol's over QUIC, HTTP's over TCP): TLS 1.3, no client
+/// The TLS a machine speaks to a relay under `check`, offering the
+/// application protocol names `alpn` (the relay protocol's majors over
+/// QUIC, [`crate::major::quic_names`]; HTTP's over TCP): TLS 1.3, no client
 /// certificate (the device key is proved in the protocol,
 /// [`crate::proof`]), and nothing kept from one connection for the next.
-pub fn tls(check: &Check, alpn: &[u8]) -> Result<rustls::ClientConfig> {
+pub fn tls(check: &Check, alpn: Vec<Vec<u8>>) -> Result<rustls::ClientConfig> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let versions = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
@@ -44,7 +45,7 @@ pub fn tls(check: &Check, alpn: &[u8]) -> Result<rustls::ClientConfig> {
             versions.dangerous().with_custom_certificate_verifier(Arc::new(verifier)).with_no_client_auth()
         }
     };
-    config.alpn_protocols = vec![alpn.to_vec()];
+    config.alpn_protocols = alpn;
     config.resumption = rustls::client::Resumption::disabled();
     config.enable_early_data = false;
     Ok(config)

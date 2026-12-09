@@ -57,7 +57,7 @@ async fn what_a_connection_says_once_another_holds_its_place_is_refused() {
     // that the place was taken: a dial.
     let (machine, _relay_end) = tokio::io::duplex(1 << 12);
     let (read, write) = tokio::io::split(machine);
-    let link: link::Link<FromRelay, ToRelay> = link::over(read, write, None);
+    let link: link::Link<FromRelay, ToRelay> = link::over(read, write, None, yori_relay_protocol::major::Major::One);
     let holding = Holding { id: place, key: key.key(), ending };
     let mut late = Proved::new(relay.relay.shared.clone(), holding, link.sender, "127.0.0.1:9".parse().unwrap());
     let to = *listener_key.key().as_bytes();
@@ -134,7 +134,7 @@ async fn leaving_said_once_another_holds_the_place_changes_nothing() {
     // heard that the place was taken.
     let (machine, _relay_end) = tokio::io::duplex(1 << 12);
     let (read, write) = tokio::io::split(machine);
-    let link: link::Link<FromRelay, ToRelay> = link::over(read, write, None);
+    let link: link::Link<FromRelay, ToRelay> = link::over(read, write, None, yori_relay_protocol::major::Major::One);
     let holding = Holding { id: place, key: key.key(), ending };
     let mut late = Proved::new(relay.relay.shared.clone(), holding, link.sender, "127.0.0.1:9".parse().unwrap());
     assert!(late.hear(Received::Control(ToRelay::Leaving)).await.is_break(), "it is hung up on");

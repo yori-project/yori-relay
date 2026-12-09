@@ -10,7 +10,8 @@ use super::super::identity::Shown;
 use super::super::limits::KeyLimits;
 use super::super::usage::KeySlot;
 use super::{Arriving, Handshaken, tell};
-use yori_relay_protocol::frame::{FromRelay, Refused, ToRelay, VERSION};
+use yori_relay_protocol::capabilities::Capabilities;
+use yori_relay_protocol::frame::{FromRelay, Refused, ToRelay};
 use yori_relay_protocol::key::Key;
 use yori_relay_protocol::link::{Link, Received};
 use yori_relay_protocol::proof::Exported;
@@ -21,10 +22,10 @@ use yori_relay_protocol::take_over;
 pub(super) enum Admitted {
     /// It proved a key and is counted: where it came from and its slot
     /// are kept while it lasts.
-    Proved(Proven, Arriving),
+    Proved(Box<Proven>, Arriving),
     /// Its proof wasn't taken: it is told why, then hung up on, holding
     /// its slot until it is gone.
-    Refused(Link<FromRelay, ToRelay>, Refused, AdmissionSlot),
+    Refused(Box<Link<FromRelay, ToRelay>>, Refused, AdmissionSlot),
     /// It was ended to make room for another just as its proof came.
     Ended,
     /// It never got as far as a proof.
@@ -41,6 +42,8 @@ pub(super) struct Proven {
     pub(super) place: Place,
     /// Its secret, for a later connection to take its place over by.
     pub(super) secret: take_over::Secret,
+    /// What its proof said its machine can do.
+    pub(super) capabilities: Capabilities,
 }
 
 /// Where a proved connection is counted.
@@ -54,24 +57,24 @@ pub(super) enum Place {
     TakenOver { claim: take_over::Claim, counted: bool },
 }
 
-/// Finish the handshake, challenge the connection, take its proof (one by
-/// a key, for this relay as it is now, on this connection, whatever
-/// version it says), and count it.
+/// Finish the handshake, challenge the connection (listing no
+/// capabilities: the registry has none yet), take its proof (one by a key,
+/// for this relay as it is now, on this connection), and count it.
 pub(super) async fn admit(relay: &Shared, handshake: impl Future<Output = Option<(Arriving, Handshaken)>>) -> Admitted {
     let Some((arriving, Handshaken { mut link, exported, shown })) = handshake.await else {
         return Admitted::Gone;
     };
     let (Ok(nonce), Ok(secret)) = (proof::challenge(), take_over::Secret::new()) else { return Admitted::Gone };
-    link.sender.control(FromRelay::Challenge { version: VERSION, nonce });
-    let (key, takes_over) = match proof_of(&mut link, &nonce, &exported, &shown).await {
+    link.sender.control(FromRelay::Challenge { nonce, capabilities: Capabilities::default() });
+    let (key, takes_over, capabilities) = match proof_of(&mut link, &nonce, &exported, &shown).await {
         Ok(proved) => proved,
-        Err(NotCounted::Refused(why)) => return Admitted::Refused(link, why, arriving.slot),
+        Err(NotCounted::Refused(why)) => return Admitted::Refused(Box::new(link), why, arriving.slot),
         Err(NotCounted::Ended) => return Admitted::Ended,
         Err(NotCounted::Gone) => return Admitted::Gone,
     };
     match count(relay, &arriving.slot, key, takes_over) {
-        Ok(place) => Admitted::Proved(Proven { link, key, exported, place, secret }, arriving),
-        Err(NotCounted::Refused(why)) => Admitted::Refused(link, why, arriving.slot),
+        Ok(place) => Admitted::Proved(Box::new(Proven { link, key, exported, place, secret, capabilities }), arriving),
+        Err(NotCounted::Refused(why)) => Admitted::Refused(Box::new(link), why, arriving.slot),
         Err(NotCounted::Ended) => Admitted::Ended,
         Err(NotCounted::Gone) => Admitted::Gone,
     }
@@ -89,28 +92,30 @@ enum NotCounted {
 
 /// Read the connection's proof, its first word, of the `nonce` it was
 /// challenged with, on the session that `exported` this, for the relay
-/// as it is `shown`: the key it proved and the place it takes over, if
-/// one.
+/// as it is `shown`: the key it proved, the place it takes over, if one,
+/// and what it said its machine can do.
 async fn proof_of(
     link: &mut Link<FromRelay, ToRelay>,
     nonce: &[u8; EXPORTED],
     exported: &Exported,
     shown: &Shown,
-) -> Result<(Key, Option<take_over::Claim>), NotCounted> {
-    // Its version isn't read: frames change by shape, never by a version.
-    let (key, known, signature, takes_over) = match link.receiver.next().await {
-        Ok(Received::Control(ToRelay::Prove { key, relay, signature, takes_over, .. })) => {
-            (key, relay, signature, takes_over)
+) -> Result<(Key, Option<take_over::Claim>, Capabilities), NotCounted> {
+    let (key, known, signature, takes_over, capabilities) = match link.receiver.next().await {
+        Ok(Received::Control(ToRelay::Prove { key, relay, signature, takes_over, capabilities }))
+            if capabilities.within_bounds() =>
+        {
+            (key, relay, signature, takes_over, capabilities)
         }
-        // Anything else first, a frame of a kind this relay doesn't know
-        // too, is no proof.
+        // Anything else first, a proof listing capabilities past their
+        // bounds and a frame of a kind this relay doesn't know too, is no
+        // proof.
         Ok(_) => return Err(NotCounted::Refused(Refused::NotProved)),
         Err(_) => return Err(NotCounted::Gone),
     };
     let challenged = Challenged { nonce, relay: &known, exported };
     let proved = proof::proved(key, &signature, &challenged).filter(|_| shown.loaded.is(&known));
     let key = proved.ok_or(NotCounted::Refused(Refused::NotProved))?;
-    Ok((key, takes_over))
+    Ok((key, takes_over, capabilities))
 }
 
 /// Count a connection that proved `key`: among its ranges' proved first,

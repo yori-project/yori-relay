@@ -67,12 +67,12 @@ pub(super) async fn serve(
     };
     let (proven, Arriving { address, slot }) = match admitted {
         Ok(Admitted::Proved(proven, arriving)) => (proven, arriving),
-        Ok(Admitted::Refused(link, why, _slot)) => return refuse(link, why, ended).await,
+        Ok(Admitted::Refused(link, why, _slot)) => return refuse(*link, why, ended).await,
         // Ended to make room, or turned away while unproved: its slot,
         // given back, is counted so.
         Ok(Admitted::Ended | Admitted::Gone) | Err(_) => return,
     };
-    let (Link { sender, mut receiver }, holding) = match join(&relay, proven, address, &slot) {
+    let (Link { sender, mut receiver }, holding) = match join(&relay, *proven, address, &slot) {
         Joined::Holds { link, holding } => (link, holding),
         Joined::Refused(link, why) => return refuse(link, why, ended).await,
     };
@@ -198,9 +198,10 @@ struct Holding {
 /// refused when that place isn't there, or isn't its key's, or when it
 /// takes it from a range with no room even in that place's stead.
 fn join(relay: &Shared, proven: Proven, address: SocketAddr, slot: &AdmissionSlot) -> Joined {
-    let Proven { link, key, exported, place, secret } = proven;
+    let Proven { link, key, exported, place, secret, capabilities } = proven;
     let ending = Ending::default();
-    let holder = Holder { sender: link.sender.clone(), secret, ending: ending.clone(), admission: slot.entry() };
+    let sender = link.sender.clone();
+    let holder = Holder { sender, secret, ending: ending.clone(), admission: slot.entry(), capabilities };
     let proved = FromRelay::Proved { address, secret, keeps_place: keeps_place(relay.timers.place_grace) };
     let id = match place {
         Place::Own(slot) => {
@@ -225,7 +226,7 @@ fn join(relay: &Shared, proven: Proven, address: SocketAddr, slot: &AdmissionSlo
             // what the place has is said as it is now, and anything after
             // is said after it.
             link.sender.control(proved);
-            for frame in table.place_of(id) {
+            for frame in table.place_of(id, link.sender.major()) {
                 link.sender.control(frame);
             }
             id

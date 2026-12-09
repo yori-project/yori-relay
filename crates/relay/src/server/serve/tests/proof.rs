@@ -2,15 +2,17 @@
 //! proved none can't listen, dial, accept or send, over UDP or TCP; a
 //! proof by another key, made on another connection or in another
 //! session, or for another relay is refused, over UDP and TCP alike; and
-//! none of it reaches the machines that are there. A proof is taken
-//! whatever version it says.
+//! none of it reaches the machines that are there. A proof listing
+//! capabilities past their bounds is refused.
 
+use super::raw_quic::RawQuic;
 use crate::by_hand::ByHand;
 use crate::by_hand::certificates::NAME;
 use crate::by_hand::signer::TestSigner;
 use crate::by_hand::test_relay::TestRelay;
 use crate::server::Timers;
-use yori_relay_protocol::frame::{DialId, FromRelay, Refused, ToRelay, VERSION};
+use yori_relay_protocol::capabilities::{Capabilities, LONGEST, MOST};
+use yori_relay_protocol::frame::{DialId, FromRelay, Refused, ToRelay};
 use yori_relay_protocol::key::Signer as _;
 use yori_relay_protocol::proof::KnownAs;
 
@@ -65,7 +67,13 @@ async fn a_proof_by_another_key_is_refused() {
     let signature = stranger.signature(&mine, &stranger.challenge.nonce, &stranger.relay);
     let known = stranger.relay.clone();
     let key = *theirs.key().as_bytes();
-    stranger.say(ToRelay::Prove { version: VERSION, key, relay: known, signature, takes_over: None });
+    stranger.say(ToRelay::Prove {
+        key,
+        relay: known,
+        signature,
+        takes_over: None,
+        capabilities: Capabilities::default(),
+    });
     assert_eq!(stranger.said().await, Some(FromRelay::Refused(Refused::NotProved)));
     assert_eq!(stranger.said().await, None);
     assert_eq!(relay.relay.counts().connections, 0);
@@ -92,11 +100,11 @@ async fn a_proof_made_on_one_connection_is_no_proof_on_another() {
     let signature = first.signature(&key, &third.challenge.nonce, &first.relay);
     let known = first.relay.clone();
     third.say(ToRelay::Prove {
-        version: VERSION,
         key: *key.key().as_bytes(),
         relay: known,
         signature,
         takes_over: None,
+        capabilities: Capabilities::default(),
     });
     assert_eq!(third.said().await, Some(FromRelay::Refused(Refused::NotProved)));
 
@@ -118,11 +126,11 @@ async fn a_proof_for_another_relay_is_refused_and_one_for_this_relays_name_is_ta
                 let signature = elsewhere.signature(&key, &elsewhere.challenge.nonce, &other);
                 let key = *key.key().as_bytes();
                 elsewhere.say(ToRelay::Prove {
-                    version: VERSION,
                     key,
                     relay: said.clone(),
                     signature,
                     takes_over: None,
+                    capabilities: Capabilities::default(),
                 });
                 let answer = elsewhere.said().await;
                 assert_eq!(answer, Some(FromRelay::Refused(Refused::NotProved)), "{other:?} said as {said:?}");
@@ -149,7 +157,13 @@ async fn over_tcp_too_a_proof_made_in_another_session_is_refused() {
     let signature = holders.signature(&key, &proxys.challenge.nonce, &holders.relay);
     let known = holders.relay.clone();
     let proved = *key.key().as_bytes();
-    proxys.say(ToRelay::Prove { version: VERSION, key: proved, relay: known, signature, takes_over: None });
+    proxys.say(ToRelay::Prove {
+        key: proved,
+        relay: known,
+        signature,
+        takes_over: None,
+        capabilities: Capabilities::default(),
+    });
     assert_eq!(proxys.said().await, Some(FromRelay::Refused(Refused::NotProved)));
     // On its own connection, in its own session, it is taken.
     let mut own = ByHand::unproved(&relay.at_over_tcp()).await;
@@ -158,14 +172,31 @@ async fn over_tcp_too_a_proof_made_in_another_session_is_refused() {
 }
 
 #[tokio::test]
-async fn a_proof_whatever_version_it_says_is_taken() {
+async fn a_proof_listing_capabilities_within_their_bounds_is_taken_whatever_they_are_and_they_are_kept() {
+    let relay = TestRelay::with(None, Timers::default()).await;
+    let most = Capabilities::new((0..MOST).map(|i| format!("{i:x>LONGEST$}"))).unwrap();
+    for at in [relay.at_over_udp(), relay.at_over_tcp()] {
+        let signer = TestSigner::generate();
+        let mut newer = ByHand::unproved(&at).await;
+        let ToRelay::Prove { key, relay: known, signature, .. } = newer.proof(&signer) else { unreachable!() };
+        newer.say(ToRelay::Prove { key, relay: known, signature, takes_over: None, capabilities: most.clone() });
+        assert!(matches!(newer.said().await, Some(FromRelay::Proved { .. })));
+        let kept = relay.relay.shared.table.lock().unwrap().capabilities_of(signer.key());
+        assert_eq!(kept, Some(most.clone()), "what its machine can do, kept with its place");
+    }
+}
+
+#[tokio::test]
+async fn a_proof_listing_capabilities_past_their_bounds_is_refused() {
     let relay = TestRelay::with(None, Timers::default()).await;
     let key = TestSigner::generate();
-    for version in [VERSION + 1, 0, u16::MAX] {
-        let mut newer = ByHand::unproved(&relay.at_over_udp()).await;
-        let ToRelay::Prove { key, relay: known, signature, .. } = newer.proof(&key) else { unreachable!() };
-        newer.say(ToRelay::Prove { version, key, relay: known, signature, takes_over: None });
-        assert!(matches!(newer.said().await, Some(FromRelay::Proved { .. })), "version {version}");
+    let past = [vec!["x".repeat(LONGEST + 1)], (0..=MOST).map(|i| i.to_string()).collect()];
+    for capabilities in past {
+        let mut raw = RawQuic::unproved(&relay, yori_relay_protocol::major::Major::One).await;
+        let proof = raw.proof(&relay, &key);
+        raw.says_proof_listing(proof, &capabilities).await;
+        let answer = raw.heard().await;
+        assert_eq!(answer, Some(yori_relay_protocol::frame::Wire::Control(FromRelay::Refused(Refused::NotProved))));
     }
 }
 

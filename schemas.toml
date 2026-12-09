@@ -1,0 +1,19 @@
+# What `yori-schema` generates and checks in this repository: `just
+# protos` generates, `just check` checks, `just schema-baseline` writes
+# the baseline at each release (docs/engineering/releases.md). Paths are
+# from this folder.
+
+# The last release's schemas and capability registry, which every change
+# is compared with.
+released = "crates/relay-protocol/released"
+
+# The relay protocol's schemas, and the folder their generated Rust and
+# descriptors are written to, which holds nothing else.
+[[schemas]]
+source = "crates/relay-protocol/proto"
+generated = "crates/relay-protocol/src/major_one/wire"
+
+# The capability registry, and the Rust file of its constants.
+[capabilities]
+registry = "crates/relay-protocol/capabilities.toml"
+generated = "crates/relay-protocol/src/capability.rs"

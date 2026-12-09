@@ -46,9 +46,9 @@ certificate, it keeps its own key in its Yori home: `YORI_HOME`, else
 ## Building and checking
 
 The Rust toolchain is pinned (`rust-toolchain.toml`), and rustup fetches
-it. You also need just, cargo-deny and cargo-nextest at their pinned
-versions:
-`cargo install --locked cargo-deny@0.20.2 cargo-nextest@0.9.151 just@1.45.0`.
+it. You also need just, cargo-deny, cargo-nextest and the relay
+protocol's schema tool, yori-schema, at their pinned versions:
+`cargo install --locked cargo-deny@0.20.2 cargo-nextest@0.9.151 just@1.45.0 yori-schema@0.1.1`.
 sccache and cargo-sweep are recommended (`cargo install --locked sccache
 cargo-sweep@0.8.0`). The static builds use the pinned Zig as their C
 compiler, which `just zig` installs into `~/.cache/yori/zig` the first
@@ -58,8 +58,9 @@ time.
 just build          # debug build
 just test           # unit and integration tests
 just quick          # while working: fmt, clippy and tests for the crates changed since main
-just check          # once before merging: fmt check, clippy, tests, cargo deny, what each crate may reach
-just released       # this build's relay with daemons of published releases, fetched
+just check          # once before merging: fmt check, clippy, tests, cargo deny, what each crate may reach, the schema check
+just protos         # the code generated from the protocol's schemas, after a change to them
+just released       # this build's relay with daemons of published releases, and its machine end with released relays, fetched
 just server-builds  # the static Linux builds of yori-relay
 ```
 

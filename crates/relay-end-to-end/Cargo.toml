@@ -1,6 +1,6 @@
 [package]
 name = "yori-relay-end-to-end"
-description = "Tests only: this build's relay with the daemons people run, of published Yori releases, dialing through it."
+description = "Tests only: this build's relay with the daemons people run, of published Yori releases, dialing through it; and this build's machine end with published relays."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

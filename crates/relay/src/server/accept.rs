@@ -1,8 +1,11 @@
 //! Taking connections: over QUIC here, and over
 //! TLS on TCP ([`tcp`]), each counted against its ranges' limits and the
 //! relay's as it arrives (only once its address answered from there),
-//! then served the same way ([`super::serve`]).
+//! then served the same way ([`super::serve`]), in the major its handshake
+//! settled. One that settled none in common is told which the relay speaks
+//! ([`majors`]), counted as any other until it ends.
 
+mod majors;
 mod tcp;
 mod telling;
 
@@ -16,6 +19,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::task::JoinSet;
+use yori_relay_protocol::handshake::quic::{Settled, settled};
 use yori_relay_protocol::link;
 use yori_relay_protocol::proof::Exported;
 use yori_relay_protocol::proof::{EXPORT_LABEL, EXPORTED};
@@ -84,12 +88,19 @@ pub(super) async fn quic(endpoint: quinn::Endpoint, shared: Arc<Shared>) {
 }
 
 /// Finish a QUIC handshake with what is `shown`, and open the
-/// connection's one stream.
+/// connection's one stream, in the major the handshake settled.
 async fn quic_handshake(incoming: quinn::Incoming, shown: Arc<Shown>) -> Option<Handshaken> {
     let connection = incoming.accept_with(shown.quic.clone()).ok()?.await.ok()?;
+    let major = match settled(&connection)? {
+        Settled::Major(major) => major,
+        Settled::NoMajorInCommon => {
+            majors::tell(&connection).await;
+            return None;
+        }
+    };
     let (send, receive) = connection.open_bi().await.ok()?;
     let mut exported = [0u8; EXPORTED];
     connection.export_keying_material(&mut exported, EXPORT_LABEL, b"").ok()?;
-    let link = link::over(receive, send, Some(connection));
+    let link = link::over(receive, send, Some(connection), major);
     Some(Handshaken { link, exported: Exported::new(exported), shown })
 }

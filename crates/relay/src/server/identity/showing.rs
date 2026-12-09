@@ -19,14 +19,15 @@ use ring::rand::SecureRandom as _;
 use rustls::sign::SingleCertAndKey;
 use std::sync::{Arc, RwLock};
 use tokio_rustls::TlsAcceptor;
-use yori_relay_protocol::frame::ALPN;
+use yori_relay_protocol::major::{SPOKEN, quic_names};
 use yori_relay_protocol::pin::Pin;
 use yori_relay_protocol::upgrade;
 
 /// What a relay shows a connection, and the TLS of each transport for it.
 pub(crate) struct Shown {
     pub loaded: Loaded,
-    /// QUIC's, which speaks the relay protocol's ALPN alone.
+    /// QUIC's, which speaks the relay protocol's majors, newest first, and
+    /// settles the name for none in common last.
     pub quic: Arc<quinn::ServerConfig>,
     /// TCP's, which speaks HTTP/1.1's alone.
     pub tcp: TlsAcceptor,
@@ -34,8 +35,8 @@ pub(crate) struct Shown {
 
 impl Shown {
     fn new(loaded: Loaded, tokens: &Arc<dyn HandshakeTokenKey>) -> Result<Arc<Shown>> {
-        let quic = quic(tls(&loaded, ALPN)?, tokens.clone())?;
-        let tcp = TlsAcceptor::from(Arc::new(tls(&loaded, upgrade::ALPN)?));
+        let quic = quic(tls(&loaded, quic_names(&SPOKEN))?, tokens.clone())?;
+        let tcp = TlsAcceptor::from(Arc::new(tls(&loaded, vec![upgrade::ALPN.to_vec()])?));
         Ok(Arc::new(Shown { loaded, quic: Arc::new(quic), tcp }))
     }
 }
@@ -75,14 +76,16 @@ impl Shown {
 /// The TLS a relay speaks with `loaded`, offering `alpn`: TLS 1.3, no
 /// client certificate (a machine proves its key in the protocol), and
 /// nothing kept from one connection for the next.
-fn tls(loaded: &Loaded, alpn: &[u8]) -> Result<rustls::ServerConfig> {
+fn tls(loaded: &Loaded, alpn: Vec<Vec<u8>>) -> Result<rustls::ServerConfig> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut config = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
         .context("setting up TLS")?
         .with_no_client_auth()
         .with_cert_resolver(Arc::new(SingleCertAndKey::from(loaded.certified.clone())));
-    config.alpn_protocols = vec![alpn.to_vec()];
+    // In the relay's order: the TLS library settles the first of these the
+    // other end offered.
+    config.alpn_protocols = alpn;
     config.max_early_data_size = 0;
     config.send_tls13_tickets = 0;
     config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});

@@ -19,11 +19,14 @@ Status: **Agreed**
 - While working: `just quick` (fmt, then clippy and tests for only the
   crates changed since `main`). Before merging: `just check`
   (`cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo nextest run`, `cargo test --doc`, `cargo deny check`) and the
-  scenarios your change touches. `cargo fmt --all` fixes formatting;
-  install cargo-deny, cargo-nextest and just at the pinned versions
-  with
-  `cargo install --locked cargo-deny@0.20.2 cargo-nextest@0.9.151 just@1.45.0`
+  `cargo nextest run`, `cargo test --doc`, `cargo deny check`, and
+  `yori-schema check`: every change to the relay protocol's schemas since
+  the last release an addition within its major, and the code generated
+  from them current) and the scenarios your change touches. `cargo fmt
+  --all` fixes formatting, and `just protos` the generated code after a
+  schema changes; install cargo-deny, cargo-nextest, just and yori-schema
+  at the pinned versions with
+  `cargo install --locked cargo-deny@0.20.2 cargo-nextest@0.9.151 just@1.45.0 yori-schema@0.1.1`
   (a version moves in its own pull request, here, in AGENTS.md and in
   README.md),
   and sccache, recommended, with

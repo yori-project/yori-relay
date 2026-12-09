@@ -17,6 +17,7 @@ use std::time::Duration;
 use yori_relay_protocol::frame::{FromRelay, ListenRefused, Refused, ToRelay, Wire};
 use yori_relay_protocol::key::Signer as _;
 use yori_relay_protocol::link::Carried;
+use yori_relay_protocol::major::Major;
 
 #[tokio::test]
 async fn a_place_whose_holder_went_silent_waits_for_a_take_over_past_its_silence() {
@@ -112,7 +113,7 @@ async fn a_listener_that_reads_nothing_while_dials_fill_its_queue_keeps_its_plac
     // frames is small, and it reads nothing more once it listens.
     let mut transport = yori_relay_protocol::transport::transport(false).unwrap();
     transport.stream_receive_window(quinn::VarInt::from_u32(1200)).receive_window(quinn::VarInt::from_u32(1200));
-    let mut listener = RawQuic::proved_over(&relay, &key, transport).await;
+    let mut listener = RawQuic::proved_over(&relay, &key, transport, Major::One).await;
     listener.says(ToRelay::Listen).await;
     assert!(matches!(listener.heard().await, Some(Wire::Control(FromRelay::Listening))));
 

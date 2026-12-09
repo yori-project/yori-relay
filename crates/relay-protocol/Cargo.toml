@@ -20,6 +20,7 @@ futures-util.workspace = true
 getrandom.workspace = true
 httparse.workspace = true
 postcard.workspace = true
+prost.workspace = true
 quinn.workspace = true
 ring = "0.17"
 rustls.workspace = true

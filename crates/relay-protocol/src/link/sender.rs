@@ -5,10 +5,10 @@
 //! datagram where it can, and on the stream otherwise.
 
 use super::{HEADROOM, codec};
-use crate::frame::{self, DialId, MAX_PACKET, Wire};
+use crate::frame::{self, Coded, DialId, MAX_PACKET, Wire};
+use crate::major::Major;
 use bytes::Bytes;
 use futures_util::SinkExt as _;
-use serde::Serialize;
 use std::sync::Arc;
 use tokio::io::{AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::{Notify, mpsc};
@@ -25,6 +25,8 @@ pub struct Sender<Out> {
     pub(super) not_reading: CancellationToken,
     /// Told each time the writer takes a control frame from its queue.
     pub(super) taken: Arc<Notify>,
+    /// The major the connection settled, which its frames are written in.
+    pub(super) major: Major,
 }
 
 /// A control frame waiting to be written, and where among the packets
@@ -45,6 +47,7 @@ impl<Out> Clone for Sender<Out> {
             datagrams: self.datagrams.clone(),
             not_reading: self.not_reading.clone(),
             taken: self.taken.clone(),
+            major: self.major,
         }
     }
 }
@@ -137,6 +140,12 @@ impl<Out> Sender<Out> {
         self.packets.try_send((dial, Bytes::copy_from_slice(packet))).is_ok()
     }
 
+    /// The major the connection settled: what is said on it is said as
+    /// that major says it (a place taken over, [`frame::place_said`]).
+    pub fn major(&self) -> Major {
+        self.major
+    }
+
     /// Where the other end is now, when the connection is QUIC's (it
     /// follows a machine that moves).
     pub fn remote(&self) -> Option<std::net::SocketAddr> {
@@ -144,21 +153,25 @@ impl<Out> Sender<Out> {
     }
 }
 
+/// What the one writer of a connection's stream takes frames from.
+pub(super) struct Queues<Out> {
+    pub control: mpsc::Receiver<Saying<Out>>,
+    pub packets: mpsc::Receiver<(DialId, Bytes)>,
+    /// Told of each control frame taken from its queue.
+    pub taken: Arc<Notify>,
+}
+
 /// The one writer of a connection's stream, so frames never interleave:
 /// control frames in the order said, each ahead of the packets waiting
-/// unless said in turn, `taken` told of each taken from its queue. It
-/// ends, closing the stream, when every [`Sender`] is gone or a write
-/// fails.
-pub(super) async fn write_frames<W, Out>(
-    write: W,
-    mut control: mpsc::Receiver<Saying<Out>>,
-    mut packets: mpsc::Receiver<(DialId, Bytes)>,
-    taken: Arc<Notify>,
-) where
+/// unless said in turn, every frame in `major`. It ends, closing the
+/// stream, when every [`Sender`] is gone or a write fails.
+pub(super) async fn write_frames<W, Out>(write: W, queues: Queues<Out>, major: Major)
+where
     W: AsyncWrite + Unpin,
-    Out: Serialize,
+    Out: Coded,
 {
-    let mut frames = FramedWrite::new(write, codec());
+    let Queues { mut control, mut packets, taken } = queues;
+    let mut frames = Frames { written: FramedWrite::new(write, codec()), major };
     loop {
         let written = tokio::select! {
             biased;
@@ -167,48 +180,53 @@ pub(super) async fn write_frames<W, Out>(
                 taken.notify_waiters();
                 write_said(&mut frames, saying, &mut packets).await
             }
-            Some((dial, packet)) = packets.recv() => write_wire(&mut frames, Wire::<Out>::Packet { dial, packet }).await,
+            Some((dial, packet)) = packets.recv() => frames.write(Wire::<Out>::Packet { dial, packet }).await,
         };
         if !written {
             break;
         }
     }
-    let _ = frames.get_mut().shutdown().await;
+    let _ = frames.written.get_mut().shutdown().await;
+}
+
+/// The stream frames are written to, and the major they are written in.
+struct Frames<W> {
+    written: FramedWrite<W, LengthDelimitedCodec>,
+    major: Major,
+}
+
+impl<W: AsyncWrite + Unpin> Frames<W> {
+    /// Write one frame. `false`: it failed, or the major has no words for
+    /// it, which ends the connection rather than say something else.
+    async fn write<Out: Coded>(&mut self, wire: Wire<Out>) -> bool {
+        let Some(bytes) = Out::encode(wire, self.major) else { return false };
+        self.written.send(Bytes::from(bytes)).await.is_ok()
+    }
 }
 
 /// Write a control frame, and for one said in turn first the packets
 /// waiting now: at most as many as are queued as it is taken, so packets
 /// still coming never hold it back. `false`: a write failed.
 async fn write_said<W, Out>(
-    frames: &mut FramedWrite<W, LengthDelimitedCodec>,
+    frames: &mut Frames<W>,
     saying: Saying<Out>,
     packets: &mut mpsc::Receiver<(DialId, Bytes)>,
 ) -> bool
 where
     W: AsyncWrite + Unpin,
-    Out: Serialize,
+    Out: Coded,
 {
     let frame = match saying {
         Saying::Ahead(frame) => frame,
         Saying::InTurn(frame) => {
             for _ in 0..packets.len() {
                 let Ok((dial, packet)) = packets.try_recv() else { break };
-                if !write_wire(frames, Wire::<Out>::Packet { dial, packet }).await {
+                if !frames.write(Wire::<Out>::Packet { dial, packet }).await {
                     return false;
                 }
             }
             frame
         }
     };
-    write_wire(frames, Wire::Control(frame)).await
-}
-
-/// Write one frame. `false`: it failed.
-async fn write_wire<W, Out>(frames: &mut FramedWrite<W, LengthDelimitedCodec>, wire: Wire<Out>) -> bool
-where
-    W: AsyncWrite + Unpin,
-    Out: Serialize,
-{
-    let Ok(bytes) = postcard::to_stdvec(&wire) else { return false };
-    frames.send(Bytes::from(bytes)).await.is_ok()
+    frames.write(Wire::Control(frame)).await
 }

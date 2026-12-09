@@ -16,6 +16,7 @@ use yori_relay::by_hand::test_relay::TestRelay;
 use yori_relay::by_hand::waiting::{WAIT, eventually};
 use yori_relay::server::Timers;
 use yori_relay_protocol::handshake::check::{self, Check};
+use yori_relay_protocol::major::SPOKEN;
 use yori_relay_protocol::upgrade;
 use yori_relay_protocol::upgrade::answer::{self, TURNED_AWAY};
 
@@ -38,7 +39,7 @@ async fn closed_within(stream: &mut TcpStream, within: Duration) -> Option<Durat
 
 /// TLS to `relay` on `stream`, as a machine speaks it over TCP.
 async fn tls(relay: &TestRelay, stream: TcpStream) -> tokio_rustls::client::TlsStream<TcpStream> {
-    let tls = check::tls(&Check::Pinned(relay.relay.pin()), upgrade::ALPN).unwrap();
+    let tls = check::tls(&Check::Pinned(relay.relay.pin()), vec![upgrade::ALPN.to_vec()]).unwrap();
     let name = ServerName::try_from("relay.invalid").unwrap();
     tokio_rustls::TlsConnector::from(Arc::new(tls)).connect(name, stream).await.unwrap()
 }
@@ -46,7 +47,7 @@ async fn tls(relay: &TestRelay, stream: TcpStream) -> tokio_rustls::client::TlsS
 /// What the relay answers a machine's request over TLS on `stream`.
 async fn told(relay: &TestRelay, stream: TcpStream) -> String {
     let mut stream = tls(relay, stream).await;
-    stream.write_all(upgrade::request("relay.invalid", 443).as_bytes()).await.unwrap();
+    stream.write_all(upgrade::request("relay.invalid", 443, &SPOKEN).as_bytes()).await.unwrap();
     let mut answer = Vec::new();
     let _ = tokio::time::timeout(WAIT, stream.read_to_end(&mut answer)).await.expect("the relay never closed");
     String::from_utf8_lossy(&answer).into_owned()
@@ -136,7 +137,7 @@ async fn with_no_room_to_tell_one_that_can_be_taken_is_taken_and_no_refusal_is_e
     // but it is taken, so that refusal goes on.
     free_a_place(second, 1).await;
     let mut newcomer = tls(&relay, from("127.0.0.2", at).await).await;
-    newcomer.write_all(upgrade::request("relay.invalid", 443).as_bytes()).await.unwrap();
+    newcomer.write_all(upgrade::request("relay.invalid", 443, &SPOKEN).as_bytes()).await.unwrap();
     let answer = tokio::time::timeout(WAIT, answer::read_answer(&mut newcomer)).await.unwrap().unwrap();
     assert!(answer.head.starts_with(b"HTTP/1.1 101 "), "{}", String::from_utf8_lossy(&answer.head));
     let refused = told(&relay, held).await;

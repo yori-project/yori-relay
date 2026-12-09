@@ -3,7 +3,8 @@
 //! counted and answered `NotUnderstood`, and the connection goes on; from one
 //! whose place another holds, or before a proof, it is what anything else is
 //! there. A frame of a kind the relay knows that can't be read still ends the
-//! connection.
+//! connection. Each holds in every major, the kind told as that major
+//! numbers it.
 
 use super::super::Holding;
 use super::super::proved::Proved;
@@ -15,28 +16,57 @@ use crate::server::Timers;
 use yori_relay_protocol::frame::{FromRelay, Refused, ToRelay, Wire};
 use yori_relay_protocol::key::Signer as _;
 use yori_relay_protocol::link::{self, Received};
+use yori_relay_protocol::major::{Major, SPOKEN};
 
-/// A control frame of kind 9, one past a machine's last, `length` bytes
-/// in all.
-fn unknown_kind(length: usize) -> Vec<u8> {
-    let mut frame = vec![0, 9];
-    frame.resize(length, 0xa5);
-    frame
+/// A control frame in `major` of a kind one past a machine's last,
+/// `length` bytes in all, and that kind as `major` numbers it.
+fn unknown_kind(major: Major, length: usize) -> (Vec<u8>, u32) {
+    match major {
+        Major::Legacy => {
+            let mut frame = vec![0, 9];
+            frame.resize(length, 0xa5);
+            (frame, 9)
+        }
+        Major::One => {
+            // A `RelayFrame` whose control frame is a `ToRelay` of field 10,
+            // its message `fill` bytes, each length a varint of 2 bytes.
+            let fill = length - 6;
+            let two_bytes = |n: usize| [u8::try_from(n & 0x7f).unwrap() | 0x80, u8::try_from(n >> 7).unwrap()];
+            let mut frame = [&[0x0a][..], &two_bytes(fill + 3), &[10 << 3 | 2], &two_bytes(fill)].concat();
+            frame.resize(length, 0xa5);
+            (frame, 10)
+        }
+    }
+}
+
+/// A dial with neither of its fields, in `major`: a frame of a kind the
+/// relay knows that can't be read.
+fn unreadable_dial(major: Major) -> &'static [u8] {
+    match major {
+        Major::Legacy => &[0, 2],
+        // A `RelayFrame` whose control frame is a `ToRelay` of an empty
+        // dial (field 3).
+        Major::One => &[0x0a, 0x02, 3 << 3 | 2, 0x00],
+    }
 }
 
 #[tokio::test]
 async fn a_frame_of_an_unknown_kind_is_charged_its_length_counted_and_answered_and_the_connection_goes_on() {
-    // A key's burst holds less than the frame and what every frame costs.
-    let limits = "[key]\nbytes_per_second = 1200\nburst_bytes = 1200\n";
-    let relay = TestRelay::with(Some(limits), Timers::default()).await;
-    let mut raw = RawQuic::proved(&relay, &TestSigner::generate()).await;
-    raw.says_bytes(&unknown_kind(1200)).await;
-    raw.says(ToRelay::Ping).await;
-    assert_eq!(raw.heard().await, Some(Wire::Control(FromRelay::Limiting)), "it wasn't charged its length");
-    assert_eq!(raw.heard().await, Some(Wire::Control(FromRelay::NotUnderstood { kind: 9 })));
-    assert!(matches!(raw.heard().await, Some(Wire::Control(FromRelay::Pong { .. }))));
-    let counts = relay.relay.counts();
-    assert_eq!((counts.unknown, counts.connections, counts.refused), (1, 1, 0), "{counts:?}");
+    for major in SPOKEN {
+        // A key's burst holds less than the frame and what every frame costs.
+        let limits = "[key]\nbytes_per_second = 1200\nburst_bytes = 1200\n";
+        let relay = TestRelay::with(Some(limits), Timers::default()).await;
+        let mut raw = RawQuic::proved_in(&relay, &TestSigner::generate(), major).await;
+        let (frame, kind) = unknown_kind(major, 1200);
+        raw.says_bytes(&frame).await;
+        raw.says(ToRelay::Ping).await;
+        let limiting = raw.heard().await;
+        assert_eq!(limiting, Some(Wire::Control(FromRelay::Limiting)), "{major:?}: it wasn't charged its length");
+        assert_eq!(raw.heard().await, Some(Wire::Control(FromRelay::NotUnderstood { kind })), "{major:?}");
+        assert!(matches!(raw.heard().await, Some(Wire::Control(FromRelay::Pong { .. }))));
+        let counts = relay.relay.counts();
+        assert_eq!((counts.unknown, counts.connections, counts.refused), (1, 1, 0), "{major:?}: {counts:?}");
+    }
 }
 
 #[tokio::test]
@@ -52,7 +82,7 @@ async fn a_frame_of_an_unknown_kind_from_a_connection_whose_place_was_taken_over
     // was taken.
     let (machine, _relay_end) = tokio::io::duplex(1 << 12);
     let (read, write) = tokio::io::split(machine);
-    let link: link::Link<FromRelay, ToRelay> = link::over(read, write, None);
+    let link: link::Link<FromRelay, ToRelay> = link::over(read, write, None, Major::One);
     let holding = Holding { id: place, key: key.key(), ending };
     let mut late = Proved::new(relay.relay.shared.clone(), holding, link.sender, "127.0.0.1:9".parse().unwrap());
     assert!(late.hear(Received::Unknown { kind: 9, length: 2 }).await.is_break(), "it is hung up on");
@@ -62,18 +92,21 @@ async fn a_frame_of_an_unknown_kind_from_a_connection_whose_place_was_taken_over
 #[tokio::test]
 async fn a_frame_of_an_unknown_kind_before_a_proof_is_refused_as_no_proof() {
     let relay = TestRelay::with(None, Timers::default()).await;
-    let mut raw = RawQuic::unproved(&relay).await;
-    raw.says_bytes(&unknown_kind(2)).await;
-    assert_eq!(raw.heard().await, Some(Wire::Control(FromRelay::Refused(Refused::NotProved))));
-    assert_eq!(raw.heard().await, None, "then it is hung up on");
+    for major in SPOKEN {
+        let mut raw = RawQuic::unproved(&relay, major).await;
+        raw.says_bytes(&unknown_kind(major, 200).0).await;
+        assert_eq!(raw.heard().await, Some(Wire::Control(FromRelay::Refused(Refused::NotProved))), "{major:?}");
+        assert_eq!(raw.heard().await, None, "{major:?}: then it is hung up on");
+    }
 }
 
 #[tokio::test]
 async fn a_frame_of_a_known_kind_that_cant_be_read_ends_the_connection() {
     let relay = TestRelay::with(None, Timers::default()).await;
-    let mut raw = RawQuic::proved(&relay, &TestSigner::generate()).await;
-    // A dial with neither of its fields.
-    raw.says_bytes(&[0, 2]).await;
-    assert_eq!(raw.heard().await, None);
-    assert_eq!(relay.relay.counts().unknown, 0);
+    for major in SPOKEN {
+        let mut raw = RawQuic::proved_in(&relay, &TestSigner::generate(), major).await;
+        raw.says_bytes(unreadable_dial(major)).await;
+        assert_eq!(raw.heard().await, None, "{major:?}");
+        assert_eq!(relay.relay.counts().unknown, 0, "{major:?}");
+    }
 }

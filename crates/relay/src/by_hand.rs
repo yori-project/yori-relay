@@ -15,12 +15,13 @@ pub mod waiting;
 use crate::server::Relay;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use waiting::WAIT;
-use yori_relay_protocol::frame::{self, DialId, FromRelay, PlaceDial, Refused, ToRelay};
+use yori_relay_protocol::frame::{DialId, FromRelay, PlaceDial, Refused, ToRelay};
 use yori_relay_protocol::handshake::check::{self, Check};
 use yori_relay_protocol::handshake::exchange::{self, Challenge, Proving, TakingOver, Untaken};
 use yori_relay_protocol::handshake::{quic, tcp};
 use yori_relay_protocol::key::Signer;
 use yori_relay_protocol::link::{Carried, Link, Received};
+use yori_relay_protocol::major::{Major, SPOKEN, quic_names};
 use yori_relay_protocol::proof::{self, Challenged, Exported, KnownAs};
 use yori_relay_protocol::take_over::Secret;
 use yori_relay_protocol::upgrade;
@@ -33,6 +34,9 @@ pub struct At {
     pub host: String,
     pub check: Check,
     pub over: Over,
+    /// The majors it offers, newest first: every one this build speaks,
+    /// unless a test says otherwise ([`At::offering`]).
+    pub offers: Vec<Major>,
 }
 
 /// What a connection by hand goes over.
@@ -54,12 +58,19 @@ impl At {
             host: "127.0.0.1".to_string(),
             check: Check::Pinned(relay.pin()),
             over: Over::Udp,
+            offers: SPOKEN.to_vec(),
         }
     }
 
     /// `relay` over TCP, on loopback, known by its pin.
     pub fn over_tcp(relay: &Relay) -> At {
         At { address: relay.tcp_addr(), over: Over::Tcp, ..At::over_udp(relay) }
+    }
+
+    /// The same, offering only `offers`, newest first: as a machine of
+    /// an older or a newer release would.
+    pub fn offering(self, offers: &[Major]) -> At {
+        At { offers: offers.to_vec(), ..self }
     }
 
     /// How a proof names the relay here.
@@ -103,6 +114,8 @@ pub struct ByHand {
     pub address: Option<SocketAddr>,
     /// What the place it took over has, as the relay said it then.
     pub place: Vec<PlaceDial>,
+    /// How many frames the relay said that place in.
+    pub place_frames: usize,
     /// The relay, as the machine that opened it knows it.
     pub relay: KnownAs,
     /// How many dials it asked for: the next one's `ask`.
@@ -127,7 +140,8 @@ impl ByHand {
         let challenge = tokio::time::timeout(WAIT, exchange::challenge(&mut link.receiver)).await;
         let challenge = challenge.expect("the relay sent no challenge in time").map_err(|_| Unopened::NoChallenge)?;
         let relay = at.known_as();
-        Ok(ByHand { link, exported, challenge, secret: None, address: None, place: Vec::new(), relay, asks: 0 })
+        let place = Vec::new();
+        Ok(ByHand { link, exported, challenge, secret: None, address: None, place, place_frames: 0, relay, asks: 0 })
     }
 
     /// A connection that proved `key`.
@@ -179,6 +193,7 @@ impl ByHand {
                 panic!("{said:?} where its place was expected")
             };
             self.place.extend(dials);
+            self.place_frames += 1;
             if !more {
                 return;
             }
@@ -218,6 +233,11 @@ impl ByHand {
         self.say(ToRelay::Ping);
         let answer = self.said().await;
         assert!(matches!(answer, Some(FromRelay::Pong { .. })), "{answer:?}");
+    }
+
+    /// The major the connection settled.
+    pub fn major(&self) -> Major {
+        self.link.sender.major()
     }
 
     pub fn say(&self, frame: ToRelay) {
@@ -277,7 +297,7 @@ async fn link(at: &At) -> Result<(Link<ToRelay, FromRelay>, Exported), Unopened>
             quinn::Endpoint::client(SocketAddr::new(from, 0)).expect("a UDP socket for QUIC")
         }
     };
-    let tls = check::tls(&at.check, frame::ALPN).expect("TLS for QUIC");
+    let tls = check::tls(&at.check, quic_names(&at.offers)).expect("TLS for QUIC");
     let connection = quic::connect(&endpoint, at.address, &at.host, tls).await.map_err(Unopened::Connecting)?;
     quic::accept(&connection).await.map_err(Unopened::Accepting)
 }
@@ -285,8 +305,8 @@ async fn link(at: &At) -> Result<(Link<ToRelay, FromRelay>, Exported), Unopened>
 /// A link to the relay `at` over TLS on TCP.
 async fn link_over_tcp(at: &At) -> Result<(Link<ToRelay, FromRelay>, Exported), Unopened> {
     let stream = tokio::net::TcpStream::connect(at.address).await.map_err(Unopened::Tcp)?;
-    let tls = check::tls(&at.check, upgrade::ALPN).expect("TLS for TCP");
-    tcp::over_stream(stream, &at.host, at.address.port(), tls).await.map_err(Unopened::Opening)
+    let tls = check::tls(&at.check, vec![upgrade::ALPN.to_vec()]).expect("TLS for TCP");
+    tcp::over_stream(stream, &at.host, at.address.port(), tls, &at.offers).await.map_err(Unopened::Opening)
 }
 
 impl Unopened {
@@ -296,12 +316,22 @@ impl Unopened {
             Unopened::Connecting(quic::Connecting::Setup(why)) => why.clone(),
             Unopened::Connecting(quic::Connecting::Start(e)) => format!("starting QUIC: {e}"),
             Unopened::Connecting(quic::Connecting::Connection(e)) => format!("QUIC: {e}"),
-            Unopened::Accepting(quic::Accepting::Connection(e)) => format!("the relay's stream: {e}"),
-            Unopened::Accepting(quic::Accepting::Export) => "the TLS session exported nothing".to_string(),
+            Unopened::Accepting(accepting) => accepting_words(accepting),
             Unopened::Tcp(e) => format!("TCP: {e}"),
             Unopened::Opening(opening) => opening_words(opening),
             Unopened::NoChallenge => "the relay didn't start with a challenge".to_string(),
         }
+    }
+}
+
+/// What failed once QUIC connected, in words.
+fn accepting_words(accepting: &quic::Accepting) -> String {
+    match accepting {
+        quic::Accepting::Connection(e) => format!("the relay's stream: {e}"),
+        quic::Accepting::Export => "the TLS session exported nothing".to_string(),
+        quic::Accepting::NoMajorInCommon(majors) => format!("no major in common: {majors}"),
+        quic::Accepting::NotMajors(why) => format!("no major in common, and its majors unread: {why:?}"),
+        quic::Accepting::Unsettled => "no relay protocol settled".to_string(),
     }
 }
 

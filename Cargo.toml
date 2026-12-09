@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/relay-protocol", "crates/relay", "crates/relay-program", "crates/relay-end-to-end", "crates/zig"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 license = "MIT OR Apache-2.0"
@@ -25,6 +25,10 @@ getrandom = "0.4"
 libc = "0.2"
 postcard = { version = "1", features = ["use-std"] }
 proptest = "1"
+# Protocol Buffers: the runtime of the code yori-schema generates from the
+# relay protocol's schemas (major 1). The generator itself is the
+# installed yori-schema, never a dependency.
+prost = "0.14"
 # The QUIC transport (D22): pinned exactly, moved only in a
 # pull request of their own. Only ring for crypto, tokio for the runtime.
 quinn = { version = "=0.11.12", default-features = false, features = ["rustls-ring", "runtime-tokio"] }

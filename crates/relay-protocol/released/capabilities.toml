@@ -1,0 +1,6 @@
+# The relay protocol's capabilities: what a relay or a machine says it can
+# do, in `Challenge` and `Prove`, each with the release it came in. A name
+# is never removed within a protocol major (`yori-schema check`), and code
+# names one only by its constant in `src/capability.rs`, generated from
+# this list (`just protos`).
+capability = []

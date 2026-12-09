@@ -6,8 +6,9 @@ use super::{Connection, ConnectionId, Ending, Holder, Table};
 use crate::server::fair_pool::Entry;
 use std::sync::Arc;
 use std::time::Instant;
-use yori_relay_protocol::frame::{FromRelay, PLACE_DIALS, PlaceDial};
+use yori_relay_protocol::frame::{FromRelay, PlaceDial, place_said};
 use yori_relay_protocol::key::Key;
+use yori_relay_protocol::major::Major;
 use yori_relay_protocol::proof::Exported;
 use yori_relay_protocol::take_over::{Claim, Secret};
 
@@ -60,26 +61,16 @@ impl Table {
         self.by_place.insert(given.place(), id);
     }
 
-    /// What `id`'s place has, as [`FromRelay::Place`] says it: whether it
-    /// listens, and each of its dials as it is, a frame for each
-    /// [`PLACE_DIALS`] of them. So the connection that took it over learns
-    /// what the one before heard and it may not have: a dial ended
-    /// meanwhile, an answer to a dial it asked for, one made to it.
-    pub fn place_of(&self, id: ConnectionId) -> Vec<FromRelay> {
+    /// What `id`'s place has, as [`FromRelay::Place`] says it in `major`
+    /// ([`place_said`]): whether it listens, and each of its dials as it
+    /// is. So the connection that took it over learns what the one before
+    /// heard and it may not have: a dial ended meanwhile, an answer to a
+    /// dial it asked for, one made to it.
+    pub fn place_of(&self, id: ConnectionId, major: Major) -> Vec<FromRelay> {
         let Some(connection) = self.connections.get(&id) else { return Vec::new() };
         let listening = self.listeners.get(&connection.key) == Some(&id);
         let dials: Vec<PlaceDial> = connection.dials.iter().map(|(dial, near)| near.as_place_dial(*dial)).collect();
-        let mut chunks: Vec<&[PlaceDial]> = dials.chunks(PLACE_DIALS).collect();
-        if chunks.is_empty() {
-            chunks.push(&[]);
-        }
-        let last = chunks.len() - 1;
-        let frame = |(at, chunk): (usize, &&[PlaceDial])| FromRelay::Place {
-            listening,
-            dials: chunk.to_vec(),
-            more: at < last,
-        };
-        chunks.iter().enumerate().map(frame).collect()
+        place_said(listening, &dials, major)
     }
 
     /// The transport connection `ending` tells of has heard `Proved`: if
@@ -96,6 +87,13 @@ impl Table {
     pub fn holding_of(&self, key: Key) -> Option<(ConnectionId, Ending)> {
         let id = *self.of_key.get(&key)?.first()?;
         Some((id, self.connections.get(&id)?.holder.ending.clone()))
+    }
+
+    /// Tests: what the machine holding `key`'s place now said it can do.
+    #[cfg(test)]
+    pub fn capabilities_of(&self, key: Key) -> Option<yori_relay_protocol::capabilities::Capabilities> {
+        let id = self.of_key.get(&key)?.first()?;
+        Some(self.connections.get(id)?.holder.capabilities.clone())
     }
 
     /// Whether the transport connection `ending` tells of holds `id`'s

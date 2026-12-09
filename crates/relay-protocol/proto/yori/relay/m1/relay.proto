@@ -1,0 +1,240 @@
+// The relay protocol, major 1: what a machine and a relay say to each
+// other on the stream of a connection settled on `yori-relay/1`
+// (docs/protocol.md). Each frame on the stream is a big-endian u32 length,
+// then one `RelayFrame`, at most 1264 bytes. Within major 1 these change
+// only by addition (`yori-schema check`).
+syntax = "proto3";
+
+package yori.relay.m1;
+
+// A frame on the stream: a control frame, or a relayed packet where no
+// datagram carries it. Neither set ends the connection.
+message RelayFrame {
+  oneof frame {
+    // A `ToRelay` from a machine, or a `FromRelay` from a relay, encoded.
+    bytes control = 1;
+    Packet packet = 2;
+  }
+}
+
+// One packet of the QUIC connection between two device keys, on a dial.
+message Packet {
+  uint32 dial = 1;
+  bytes packet = 2;
+}
+
+// What a machine says to a relay. A kind this end doesn't know arrives
+// as `kind` unset.
+message ToRelay {
+  oneof kind {
+    Prove prove = 1;
+    Listen listen = 2;
+    Dial dial = 3;
+    Cancel cancel = 4;
+    Accept accept = 5;
+    HangUp hang_up = 6;
+    Ping ping = 7;
+    HoldsSecret holds_secret = 8;
+    Leaving leaving = 9;
+  }
+}
+
+// The answer to `Challenge`: this connection is `key`'s, for the relay
+// known as `relay`, and with `takes_over`, it takes over a place.
+message Prove {
+  // The device key, 32 bytes.
+  bytes key = 1;
+  KnownAs relay = 2;
+  // The key's signature over the challenge, the relay and the session:
+  // bytes made by hand, never encoded again.
+  bytes signature = 3;
+  Claim takes_over = 4;
+  // What this machine can do: at most 16 names of at most 32 bytes.
+  repeated string capabilities = 5;
+}
+
+// The relay as the machine checked it.
+message KnownAs {
+  oneof known_as {
+    // A name its certificate is for.
+    string name = 1;
+    // The pin of its key, 32 bytes.
+    bytes pin = 2;
+  }
+}
+
+// A take-over's claim on a place.
+message Claim {
+  // The place's name, 32 bytes.
+  bytes place = 1;
+  // The proof of a secret the place has, 32 bytes.
+  bytes proof = 2;
+  uint32 number = 3;
+}
+
+message Listen {}
+
+message Dial {
+  uint32 ask = 1;
+  // The key to reach, 32 bytes.
+  bytes to = 2;
+}
+
+message Cancel {
+  uint32 ask = 1;
+}
+
+message Accept {
+  uint32 dial = 1;
+}
+
+message HangUp {
+  uint32 dial = 1;
+}
+
+message Ping {}
+
+message HoldsSecret {}
+
+message Leaving {}
+
+// What a relay says to a machine. A kind this end doesn't know arrives as
+// `kind` unset.
+message FromRelay {
+  oneof kind {
+    Challenge challenge = 1;
+    Proved proved = 2;
+    Refused refused = 3;
+    Listening listening = 4;
+    NotListening not_listening = 5;
+    Dialed dialed = 6;
+    NotDialed not_dialed = 7;
+    Arrived arrived = 8;
+    Ended ended = 9;
+    Limiting limiting = 10;
+    Pong pong = 11;
+    Place place = 12;
+    NotUnderstood not_understood = 13;
+  }
+}
+
+// A connection's first frame: sign this to prove a key.
+message Challenge {
+  // 32 bytes.
+  bytes nonce = 1;
+  // What this relay can do: at most 16 names of at most 32 bytes.
+  repeated string capabilities = 2;
+}
+
+// Where a relay sees a machine.
+message Address {
+  // 4 or 16 bytes.
+  bytes ip = 1;
+  // At most 65535.
+  uint32 port = 2;
+}
+
+message Proved {
+  Address address = 1;
+  // This connection's secret, 32 bytes.
+  bytes secret = 2;
+  // Seconds, at most 65535.
+  uint32 keeps_place = 3;
+}
+
+message Refused {
+  Refusal why = 1;
+}
+
+// Why a relay didn't take a proof.
+enum Refusal {
+  REFUSAL_UNSPECIFIED = 0;
+  REFUSAL_NOT_PROVED = 1;
+  REFUSAL_TOO_MANY_CONNECTIONS = 2;
+  REFUSAL_TOO_MANY_FROM_ADDRESS = 3;
+  REFUSAL_NOT_TAKEN_OVER = 4;
+}
+
+message Listening {}
+
+message NotListening {
+  ListenRefusal why = 1;
+}
+
+// Why a connection may not listen.
+enum ListenRefusal {
+  LISTEN_REFUSAL_UNSPECIFIED = 0;
+  LISTEN_REFUSAL_ALREADY_LISTENING = 1;
+}
+
+message Dialed {
+  uint32 ask = 1;
+  uint32 dial = 2;
+}
+
+message NotDialed {
+  uint32 ask = 1;
+  DialRefusal why = 2;
+}
+
+// Why a dial wasn't made.
+enum DialRefusal {
+  DIAL_REFUSAL_UNSPECIFIED = 0;
+  DIAL_REFUSAL_NOBODY_LISTENING = 1;
+  DIAL_REFUSAL_ALREADY_DIALED = 2;
+  DIAL_REFUSAL_TOO_MANY_MACHINES = 3;
+  DIAL_REFUSAL_TOO_MANY_DIALS = 4;
+  DIAL_REFUSAL_LISTENER_BUSY = 5;
+  DIAL_REFUSAL_NO_ANSWER = 6;
+}
+
+message Arrived {
+  uint32 dial = 1;
+  Address address = 2;
+}
+
+message Ended {
+  uint32 dial = 1;
+}
+
+message Limiting {}
+
+message Pong {
+  Address address = 1;
+}
+
+// What a place taken over has, in as many of these as fit a frame, the
+// last with `more` false.
+message Place {
+  bool listening = 1;
+  repeated PlaceDial dials = 2;
+  bool more = 3;
+}
+
+// One of a place's dials.
+message PlaceDial {
+  oneof dial {
+    AskedDial asked = 1;
+    ArrivedDial arrived = 2;
+  }
+}
+
+// One the place asked for.
+message AskedDial {
+  uint32 ask = 1;
+  uint32 dial = 2;
+  bool open = 3;
+}
+
+// One made to the place.
+message ArrivedDial {
+  uint32 dial = 1;
+  Address address = 2;
+  bool open = 3;
+}
+
+// To a proved machine that sent a control frame of a kind this relay
+// doesn't know: that kind's field number in `ToRelay`.
+message NotUnderstood {
+  uint32 field = 1;
+}

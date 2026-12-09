@@ -12,8 +12,8 @@
 # crates/relay-end-to-end/release.pub, uploads both to the draft, and
 # stops. Publishing is a separate step with no key, once the signed draft
 # is checked; a published release never changes. The same tag publishes
-# `yori-relay-protocol`, on the owner's approval. How and why:
-# docs/engineering/releases.md.
+# `yori-relay-protocol`, on the owner's approval; both wait for the tag's
+# schemas to pass (`schemas`). How and why: docs/engineering/releases.md.
 #
 # Every build here says it was released (`yori-relay 0.2.0 (a1b2c3d)`,
 # YORI_RELEASE, which must be the workspace's version); any other build
@@ -198,6 +198,23 @@ jobs:
           path: out/
           if-no-files-found: error
 
+  # The tag's schemas, checked as the release after the previous tag (all
+  # fetched): `just schema-release`, which the owner rehearses beforehand.
+  schemas:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: the schemas, by just and yori-schema at their pinned versions
+        run: |
+          rustup toolchain install --no-self-update
+          cargo install --locked just@1.45.0 "yori-schema@$(sed -n 's/^schema_version := "\(.*\)"$/\1/p' just/relay.just)"
+          just schema-release "$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$GITHUB_SHA^" 2>/dev/null || true)"
+
   # The crate this repository publishes, `yori-relay-protocol`, onto
   # crates.io at the tag's version, once its builds pass, in the
   # environment `release` (the owner's approval, version tags only). It is
@@ -207,7 +224,7 @@ jobs:
   # environment), revoked when the job ends. No token is stored anywhere.
   crates:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, macos]
+    needs: [linux, macos, schemas]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: release
@@ -237,7 +254,7 @@ jobs:
   # reads.
   draft:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, macos]
+    needs: [linux, macos, schemas]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

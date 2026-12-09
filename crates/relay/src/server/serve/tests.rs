@@ -10,6 +10,7 @@ mod dials;
 mod ending;
 mod grace;
 mod handshake;
+mod majors;
 mod place;
 mod proof;
 mod quiet;

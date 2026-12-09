@@ -3,9 +3,12 @@
 //! new relay, before the hosted relay runs it. For release 0.1.0, the oldest
 //! supported, and the latest, each fetched and checked: its `yori daemon`
 //! in a home of its own, kept off every network service, runs `yori join … --at
-//! y1:…` at a listener of this build's relay, which hears the dial arrive.
+//! y1:…` at a listener of this build's relay, which hears the dial arrive. The
+//! listener reaches the relay over UDP and over TCP, in legacy and in major 1:
+//! the released daemons speak legacy, so a dial crosses majors too.
 
-use std::path::{Path, PathBuf};
+use crate::home::Home;
+use std::path::Path;
 use std::time::Duration;
 use yori_relay::by_hand::signer::TestSigner;
 use yori_relay::by_hand::test_relay::TestRelay;
@@ -14,6 +17,7 @@ use yori_relay::by_hand::{At, ByHand};
 use yori_relay_end_to_end::releases::{self, Which};
 use yori_relay_protocol::frame::FromRelay;
 use yori_relay_protocol::key::Signer as _;
+use yori_relay_protocol::major::Major;
 
 /// The oldest release this relay must keep working with: the first of the
 /// joint releases. Daemons of the 0.4 releases before it were checked
@@ -39,22 +43,26 @@ const CODE: &str = "otter-lamp-49-river";
 async fn a_released_daemon_dials_through_this_builds_relay() {
     let relay = TestRelay::start().await;
     for which in [Which::Version(OLDEST.to_string()), Which::Latest] {
-        let released = releases::fetched(&which, releases::BUILD).await.unwrap_or_else(|e| panic!("{which:?}: {e:#}"));
-        dials_through(&relay, &released).await;
+        let released = releases::fetched(&releases::YORI, &which, releases::BUILD).await;
+        let released = released.unwrap_or_else(|e| panic!("{which:?}: {e:#}"));
+        for at in [relay.at_over_udp(), relay.at_over_tcp()] {
+            for major in [Major::Legacy, Major::One] {
+                dials_through(&at.clone().offering(&[major]), &released).await;
+            }
+        }
     }
 }
 
 /// `released`'s daemon, in a home of its own, dials a key listened for at
-/// `relay`: the listener hears the dial arrive.
-async fn dials_through(relay: &TestRelay, released: &releases::Released) {
-    let at = relay.at_over_udp();
+/// the relay `at`: the listener hears the dial arrive.
+async fn dials_through(at: &At, released: &releases::Released) {
     let key = TestSigner::generate();
-    let mut listener = ByHand::proved(&at, &key).await;
+    let mut listener = ByHand::proved(at, &key).await;
     listener.listen().await.unwrap();
-    let home = Home::new();
+    let home = Home::new("daemon");
     let _daemon = daemon(released, &home.0).await;
     let _joining = yori(released, &home.0)
-        .args(["join", CODE, "--at", &written(&key, &at)])
+        .args(["join", CODE, "--at", &written(&key, at)])
         .stdout(std::fs::File::create(home.0.join("join.out")).unwrap())
         .stderr(std::fs::File::create(home.0.join("join.err")).unwrap())
         .kill_on_drop(true)
@@ -64,7 +72,13 @@ async fn dials_through(relay: &TestRelay, released: &releases::Released) {
     let said = || std::fs::read_to_string(home.0.join("join.err")).unwrap_or_default();
     match heard {
         Ok(Some(FromRelay::Arrived { .. })) => {}
-        other => panic!("release {}'s dial never arrived ({other:?}); `yori join` said: {}", released.version, said()),
+        other => {
+            let (version, major) = (&released.version, listener.major());
+            panic!(
+                "release {version}'s dial to a listener in {major:?} never arrived ({other:?}); `yori join` said: {}",
+                said()
+            )
+        }
     }
 }
 
@@ -91,7 +105,7 @@ async fn daemon(released: &releases::Released, home: &Path) -> tokio::process::C
 /// `released`'s `yori`, with `home` its only home and nothing of the test's
 /// environment.
 fn yori(released: &releases::Released, home: &Path) -> tokio::process::Command {
-    let mut yori = tokio::process::Command::new(&released.yori);
+    let mut yori = tokio::process::Command::new(&released.path);
     yori.env_clear()
         .env("YORI_HOME", home)
         .env("HOME", home)
@@ -110,23 +124,4 @@ fn written(key: &TestSigner, at: &At) -> String {
     let base32 = spec.encoding().unwrap();
     let yori_relay_protocol::handshake::check::Check::Pinned(pin) = &at.check else { panic!("a relay by pin") };
     format!("y1:{}@{}#{pin}", base32.encode(key.key().as_bytes()), at.address)
-}
-
-/// A home of the test's own, under `/tmp` so its daemon's socket path fits
-/// a Unix socket's; removed when dropped.
-struct Home(PathBuf);
-
-impl Home {
-    fn new() -> Home {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let path = PathBuf::from(format!("/tmp/yori-e2e-{}-{now}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Home(path)
-    }
-}
-
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }

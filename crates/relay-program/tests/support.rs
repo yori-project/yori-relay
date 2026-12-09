@@ -117,7 +117,8 @@ impl Running {
         let words: Vec<&str> = line.split_whitespace().collect();
         let address: SocketAddr = words[0].parse().unwrap();
         let pin = Pin::parse(words.last().unwrap()).unwrap();
-        At { address, host: address.ip().to_string(), check: Check::Pinned(pin), over: Over::Udp }
+        let offers = yori_relay_protocol::major::SPOKEN.to_vec();
+        At { address, host: address.ip().to_string(), check: Check::Pinned(pin), over: Over::Udp, offers }
     }
 }
 
