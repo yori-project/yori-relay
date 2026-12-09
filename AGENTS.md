@@ -33,9 +33,12 @@ touches.
   proof fails, so nobody can take another machine's place, and at its
   limits; otherwise it relays (D33). It logs counts, never a key or an
   address.
-- **Any daemon works with any relay, in any order of updates.** The relay
-  protocol changes by shape, never by a version: a released frame keeps
-  its fields, and a new ability is a new kind (`docs/protocol.md`).
+- **Any daemon works with any relay of its protocol major, in any order
+  of updates.** The major is settled when a connection opens, and a
+  release also speaks the major before it. Within a major the protocol
+  changes only by addition: a released field, kind or capability keeps its
+  meaning, and the schema check in `just check` refuses anything else
+  (`docs/protocol.md`).
   `just released` runs this build's relay with daemons of published
   releases, which must keep working through it.
 - **Clean implementation (D12).** Build from these docs. Don't copy code,

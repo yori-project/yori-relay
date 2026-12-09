@@ -26,3 +26,14 @@ let a compromised service vouch for a key.
 
 - Signed auto-update, packaging for macOS, Linux, Windows.
 - Security review of every network path.
+
+### M9d: Versioning and compatibility ([gate](gates/M9d.md), locked 2026-12-09)
+
+The relay protocol follows the flow every Yori protocol follows: Protocol
+Buffers, in a protocol major settled when a connection opens, with the
+protocol of `yori-relay-protocol` 0.1.0 kept as legacy so the deployed relay
+and every machine on Yori 0.1.1 keep working.
+
+- **T9d.1j1:** `yori-relay-protocol` in major 1 and legacy, both ends;
+  the relay on it; `yori-schema`'s check in `just check` and the release's
+  baseline step ([design](designs/versioning.md)).
