@@ -1,7 +1,7 @@
 # Gate M8f: Forwards (the relay)
 
-Status: **Preparing**
-Owner sign-off: _(none yet)_
+Status: **Locked** (2026-12-11)
+Owner sign-off: Matthew Hammond, 2026-12-11 (locked)
 
 See [../stage-gates.md](../stage-gates.md) for how gates work.
 
@@ -12,12 +12,12 @@ from anywhere: the daemon and the app build that, on a connection of its
 own between the two device keys, beside the one that carries the
 terminals. A relay passes that connection's packets as it passes every
 connection's, without reading them. This gate settles the relay's part:
-that a forward through a relay never makes a terminal's packets wait.
+nothing to build, the relay passing a forward as it passes any
+connection.
 
 ## In scope
 
-- Roadmap task: **T8f.5**, a key's byte rate shared fairly among its
-  connections.
+- No roadmap task: the relay builds nothing for forwards (Q1, Q2).
 - Built and tested as for a relay on a server on the internet, which
   others reach and may use at its operator's cost (the owner,
   2026-12-11: the test relay is on the tailnet only while there is no
@@ -41,7 +41,7 @@ that a forward through a relay never makes a terminal's packets wait.
 - **Alternatives:** A) a mark on a dial saying its traffic is bulk, for
   the relay to send it after the rest (tells the relay a little more about
   what passes, and Q2 makes it unneeded).
-- **Owner's answer:**
+- **Owner's answer:** as proposed (2026-12-11).
 - **Proven by:** `just released`: a forward through relays of published
   releases.
 
@@ -61,9 +61,10 @@ too, so a forward through a relay with a rate set slows typing.
 - **Alternatives:** A) one bucket per key, as today (a forward slows the
   key's terminals wherever a rate is set). B) a rate per connection (a key
   with many connections gets many rates).
-- **Owner's answer:**
-- **Proven by:** a relay test: a key's bulk connection at its rate, and
-  the same key's light connection's packets passed with no wait.
+- **Owner's answer:** not built (2026-12-11): "don't worry about user set
+  limits". A rate is the operator's choice, and with one set a forward
+  shares it with the key's terminals as any connection does today.
+- **Proven by:** nothing: not built.
 
 ### Q3. Does a relay limit bytes by default?
 
@@ -75,19 +76,15 @@ too, so a forward through a relay with a rate set slows typing.
   question.
 - **Alternatives:** A) a default rate (slows every owner who runs a relay
   for their own machines, for a protection they can set in one line).
-- **Owner's answer:**
+- **Owner's answer:** as proposed (2026-12-11).
 - **Proven by:** the existing limits tests.
 
 ## Acceptance
 
 The stage is done when all of these hold:
 
-- [ ] T8f.5's design in `docs/designs/` reviewed before it was built
-- [ ] The relay test of Q2 passes; `just released` passes
-- [ ] Docs updated: the glossary (forward), the relay's README ("Its
-      limits": how a key's rate is shared)
-- [ ] Owner demo: the daemon's gate's demo, through a relay with a rate
-      set
+- [x] Docs updated: the glossary (forward, port), in the lock commit
+- [ ] Owner demo: the daemon's gate's demo, through a relay
 
 ## Open during build
 

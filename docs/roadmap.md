@@ -22,15 +22,14 @@ service), invite links, and which of your machines are online. Replaces
 the earlier plan's device certificates signed by the service, which would
 let a compromised service vouch for a key.
 
-### M8f: Forwards ([gate](gates/M8f.md), preparing)
+### M8f: Forwards ([gate](gates/M8f.md), locked 2026-12-11)
 
 A machine's port opened in its owner's browser on another device, on a
 connection of its own that a relay passes like any other. The daemon's
 part and the app's are in their own roadmaps.
 
-- **T8f.5:** a key's byte rate, where the operator sets one, shared
-  fairly among its connections, so a forward never makes a terminal's
-  packets wait.
+Nothing to build here: a relay passes a forward connection's packets as
+it passes any connection's (the gate's Q1 and Q2).
 
 ## M9: Release
 
