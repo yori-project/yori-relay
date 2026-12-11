@@ -18,6 +18,10 @@ that a forward through a relay never makes a terminal's packets wait.
 
 - Roadmap task: **T8f.5**, a key's byte rate shared fairly among its
   connections.
+- Built and tested as for a relay on a server on the internet, which
+  others reach and may use at its operator's cost (the owner,
+  2026-12-11: the test relay is on the tailnet only while there is no
+  server yet).
 
 ## Explicitly out
 
