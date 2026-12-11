@@ -22,6 +22,16 @@ service), invite links, and which of your machines are online. Replaces
 the earlier plan's device certificates signed by the service, which would
 let a compromised service vouch for a key.
 
+### M8f: Forwards ([gate](gates/M8f.md), preparing)
+
+A machine's port opened in its owner's browser on another device, on a
+connection of its own that a relay passes like any other. The daemon's
+part and the app's are in their own roadmaps.
+
+- **T8f.5:** a key's byte rate, where the operator sets one, shared
+  fairly among its connections, so a forward never makes a terminal's
+  packets wait.
+
 ## M9: Release
 
 - Signed auto-update, packaging for macOS, Linux, Windows.
