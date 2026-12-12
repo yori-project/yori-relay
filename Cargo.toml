@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/relay-protocol", "crates/relay", "crates/relay-program", "crates/relay-end-to-end", "crates/zig"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 publish = false
 license = "MIT OR Apache-2.0"
