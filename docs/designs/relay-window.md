@@ -1,6 +1,6 @@
 # Design T8f.1: QUIC transport congestion window between a machine and a relay
 
-Gate: [M8f](../gates/M8f.md) · Status: **Draft** (2026-12-12)
+Gate: [M8f](../gates/M8f.md) · Status: **Reviewed** (2026-12-12)
 
 Written before the task's first line of code and kept true as the task is
 built (`docs/stage-gates.md`, step 4). When the task is built, what users
@@ -132,8 +132,8 @@ None. The wire protocol is unchanged in both legacy and major 1.
    `app_limited = false` to `Cubic`; otherwise forward `app_limited` as
    given.
 3. `on_congestion_event`, `on_sent`, `on_mtu_update`, `window`,
-   `initial_window`, `metrics`, `clone_box`: forwarded directly to
-   `Cubic`.
+   `initial_window`, `metrics`: forwarded directly to `Cubic`.
+   `clone_box` clones `RelayCubic` (`Box::new(self.clone())`).
 
 ## How it fails
 
@@ -142,7 +142,8 @@ None. The wire protocol is unchanged in both legacy and major 1.
   near CUBIC's equilibrium rather than ratcheting to `2 * MTU`, and once
   loss clears, `window` recovers to 1 MiB.
 - **Brief network outage (persistent congestion):** `window` drops to
-  `2 * MTU` (`ssthresh` stays at 0.7× the previous window). When packets
+  `2 * MTU` (`ssthresh` is set to 0.49× the previous window, from two
+  `BETA_CUBIC` applications in `quinn-proto` 0.11.19). When packets
   get through again, slow start doubles `window` per RTT back toward
   `ssthresh` even while `app_limited`.
 - **Path stuck at 1232-byte MTU (stream fallback) on a slow link:**
@@ -163,7 +164,7 @@ None. The wire protocol is unchanged in both legacy and major 1.
 
 ## Tests
 
-- Unit tests in `crates/relay-protocol/src/transport.rs` (written first,
+- Unit tests in `crates/relay-protocol/src/transport/tests.rs` (written first,
   verified failing before the implementation):
   1. Starting window is 1 MiB on a fresh controller and on live QUIC
      connections built by `transport(true)` and `transport(false)`
@@ -175,12 +176,14 @@ None. The wire protocol is unchanged in both legacy and major 1.
   4. Once at or above 1 MiB, `app_limited` acknowledgements do not grow
      the window further.
   5. When not `app_limited`, acknowledgements grow the window above 1 MiB.
-- Integration test in `crates/relay`: an accepted QUIC connection at a
-  real `TestRelay` uses the 1 MiB starting window (proven on both ends of
-  a relayed connection).
+- Integration test in `crates/relay`
+  (`crates/relay/src/server/serve/tests/handshake.rs`): a machine's QUIC
+  connection to a real `TestRelay` starts with `cwnd >= 1 MiB` (while
+  `crates/relay-protocol/src/transport/tests.rs` proves both
+  `transport(true)` and `transport(false)`).
 - `just check` and `just released` pass cleanly.
-- End-to-end verification in a daemon worktree against the shaped-link
-  relayed forward slow tests (clean and 1% loss).
+- End-to-end verification with a daemon running relayed forwards over
+  clean and 1% loss shaped links.
 
 ## Questions for the owner
 
@@ -188,4 +191,12 @@ None: Open during build row 1 was answered A on 2026-12-12.
 
 ## Review
 
-Pending review as part of the pull request for T8f.1.
+Reviewed 2026-12-12 against the implementation (`crates/relay-protocol/src/transport/`
+and `crates/relay`). It found: persistent congestion sets `ssthresh` to
+0.49× (two `BETA_CUBIC` applications in `quinn-proto` 0.11.19), not 0.7×;
+`clone_box` clones `RelayCubic` (`Box::new(self.clone())`); the unit tests
+live in `crates/relay-protocol/src/transport/tests.rs` and the `crates/relay`
+integration test checks the machine's connection `cwnd` while the unit
+tests prove both ends; the end-to-end verification note referenced an
+external worktree and test name; and `sample_rtt` / the recovery-window
+test loop needed cleanups in `transport/tests.rs`. Each is fixed.

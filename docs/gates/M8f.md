@@ -13,11 +13,14 @@ own between the two device keys, beside the one that carries the
 terminals. A relay passes that connection's packets as it passes every
 connection's, without reading them. This gate settles the relay's part:
 nothing to build, the relay passing a forward as it passes any
-connection.
+connection (`In scope` was amended 2026-12-12 for `T8f.1`; see
+[Changes to locked answers](#changes-to-locked-answers)).
 
 ## In scope
 
-- No roadmap task: the relay builds nothing for forwards (Q1, Q2).
+- No roadmap task: the relay builds nothing for forwards (Q1, Q2) —
+  amended 2026-12-12 for `T8f.1` (see
+  [Changes to locked answers](#changes-to-locked-answers)).
 - Built and tested as for a relay on a server on the internet, which
   others reach and may use at its operator's cost (the owner,
   2026-12-11: the test relay is on the tailnet only while there is no
@@ -85,7 +88,7 @@ The stage is done when all of these hold:
 
 - [x] Docs updated: the glossary (forward, port), in the lock commit;
       `docs/protocol.md`, the QUIC transport's congestion window
-- [ ] T8f.1: the QUIC transport between a machine and a relay starts
+- [x] T8f.1: the QUIC transport between a machine and a relay starts
       with a window big enough for carried connections and recovers a
       reduced window on clean acknowledgements (`just check`,
       `just released`)

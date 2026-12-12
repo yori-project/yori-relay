@@ -10,9 +10,10 @@ const EXPECTED_STARTING_WINDOW: u64 = 1 << 20;
 const TEST_MTU: u64 = 1400;
 const TEST_STEP: Duration = Duration::from_millis(30);
 
-/// A relay's QUIC connection and a machine's, on loopback, both built by
-/// [`transport`] (the machine's through [`crate::handshake::quic::connect`]).
-async fn quic_pair() -> (quinn::Connection, quinn::Connection) {
+/// A relay's QUIC connection and a machine's, on loopback, with the given
+/// server transport config and the machine connecting through
+/// [`crate::handshake::quic::connect`].
+async fn quic_pair_with(server_transport: quinn::TransportConfig) -> (quinn::Connection, quinn::Connection) {
     let key = rcgen::KeyPair::generate().unwrap();
     let certificate =
         rcgen::CertificateParams::new(vec!["relay.invalid".to_string()]).unwrap().self_signed(&key).unwrap();
@@ -28,7 +29,7 @@ async fn quic_pair() -> (quinn::Connection, quinn::Connection) {
     tls.alpn_protocols = crate::major::quic_names(&crate::major::SPOKEN);
     let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();
     let mut server = quinn::ServerConfig::with_crypto(Arc::new(crypto));
-    server.transport_config(Arc::new(transport(true).unwrap()));
+    server.transport_config(Arc::new(server_transport));
     let relay = quinn::Endpoint::server(server, "127.0.0.1:0".parse().unwrap()).unwrap();
     let machine = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
     let names = crate::major::quic_names(&[Major::One]);
@@ -36,6 +37,12 @@ async fn quic_pair() -> (quinn::Connection, quinn::Connection) {
     let connecting = crate::handshake::quic::connect(&machine, relay.local_addr().unwrap(), "relay.invalid", tls);
     let (machine, relay) = tokio::join!(connecting, async { relay.accept().await.unwrap().await.unwrap() });
     (relay, machine.unwrap_or_else(|_| panic!("no QUIC connection to the relay")))
+}
+
+/// A relay's QUIC connection and a machine's, on loopback, both built by
+/// [`transport`] (the machine's through [`crate::handshake::quic::connect`]).
+async fn quic_pair() -> (quinn::Connection, quinn::Connection) {
+    quic_pair_with(transport(true).unwrap()).await
 }
 
 /// Captures a real [`RttEstimator`] from a loopback QUIC handshake (`RttEstimator::new`
@@ -89,33 +96,12 @@ impl ControllerFactory for CaptureRttFactory {
     }
 }
 
-/// A real [`RttEstimator`] from a loopback handshake, reused across tests.
+/// Captures a real [`RttEstimator`] from a fresh loopback QUIC handshake.
 async fn sample_rtt() -> RttEstimator {
     let captured = Arc::new(OnceLock::new());
-    let key = rcgen::KeyPair::generate().unwrap();
-    let certificate =
-        rcgen::CertificateParams::new(vec!["relay.invalid".to_string()]).unwrap().self_signed(&key).unwrap();
-    let pin = crate::pin::of(certificate.der()).unwrap();
-    let private = rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into());
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let mut tls = rustls::ServerConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(vec![certificate.der().clone()], private)
-        .unwrap();
-    tls.alpn_protocols = crate::major::quic_names(&crate::major::SPOKEN);
-    let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();
-    let mut server = quinn::ServerConfig::with_crypto(Arc::new(crypto));
     let mut cfg = transport(true).unwrap();
     cfg.congestion_controller_factory(Arc::new(CaptureRttFactory(captured.clone())));
-    server.transport_config(Arc::new(cfg));
-    let relay = quinn::Endpoint::server(server, "127.0.0.1:0".parse().unwrap()).unwrap();
-    let machine = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
-    let names = crate::major::quic_names(&[Major::One]);
-    let tls = crate::handshake::check::tls(&crate::handshake::check::Check::Pinned(pin), names).unwrap();
-    let connecting = crate::handshake::quic::connect(&machine, relay.local_addr().unwrap(), "relay.invalid", tls);
-    let (_machine, _relay) = tokio::join!(connecting, async { relay.accept().await.unwrap().await.unwrap() });
+    let (_relay, _machine) = quic_pair_with(cfg).await;
     *captured.get().expect("handshake ACKed at least one packet")
 }
 
@@ -167,6 +153,7 @@ async fn app_limited_acks_recover_a_window_shrunk_by_isolated_losses() {
 
     // Repeated isolated losses shrink the window far below the starting window.
     for _ in 0..15 {
+        now += TEST_STEP;
         let sent = now;
         now += TEST_STEP;
         controller.on_congestion_event(now, sent, false, TEST_MTU);

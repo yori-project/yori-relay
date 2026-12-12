@@ -102,11 +102,13 @@ answer's); every kind at its biggest within the frame limit, and a place
 split by size; unknown kinds, unknown reasons and unreadable frames in
 both majors, and capability bounds; datagrams, the proof, the link (a
 frame of an unknown kind read as one, after a packet that came first),
-the pin, how each transport settles a major, the HTTPS request and answer (a head sent a byte at a
-time parsed once a line, one that starts with an empty line refused at
-once, and only a `503` with the relay's own header taken as the relay
-turning a machine away). What needs a relay to talk to is tested in
-`crates/relay`, and a machine's end in `yori-relay-client`.
+the pin, how each transport settles a major, the QUIC transport's
+congestion window (1 MiB start, CUBIC backoff on loss, and bounded
+recovery while application-limited), the HTTPS request and answer (a head
+sent a byte at a time parsed once a line, one that starts with an empty
+line refused at once, and only a `503` with the relay's own header taken
+as the relay turning a machine away). What needs a relay to talk to is
+tested in `crates/relay`, and a machine's end in `yori-relay-client`.
 
 ```sh
 cargo nextest run -E 'package(yori-relay-protocol)'
