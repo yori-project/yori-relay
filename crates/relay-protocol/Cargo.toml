@@ -22,6 +22,7 @@ httparse.workspace = true
 postcard.workspace = true
 prost.workspace = true
 quinn.workspace = true
+quinn-proto.workspace = true
 ring = "0.17"
 rustls.workspace = true
 rustls-native-certs.workspace = true

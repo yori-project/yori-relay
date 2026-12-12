@@ -83,7 +83,12 @@ too, so a forward through a relay with a rate set slows typing.
 
 The stage is done when all of these hold:
 
-- [x] Docs updated: the glossary (forward, port), in the lock commit
+- [x] Docs updated: the glossary (forward, port), in the lock commit;
+      `docs/protocol.md`, the QUIC transport's congestion window
+- [ ] T8f.1: the QUIC transport between a machine and a relay starts
+      with a window big enough for carried connections and recovers a
+      reduced window on clean acknowledgements (`just check`,
+      `just released`)
 - [ ] Owner demo: the daemon's gate's demo, through a relay
 
 ## Open during build
@@ -95,8 +100,10 @@ looks like"); what was built while waiting goes in its own column.
 
 | # | Question | Options and recommendation | Built meanwhile | Raised by / date | Owner's answer |
 |---|---|---|---|---|---|
+| 1 | A relayed forward's speed: each QUIC connection between a machine and a relay (both ends, set up by `yori-relay-protocol`'s transport) uses quinn's default CUBIC congestion controller from a small starting window (about 12 KiB, roughly 10 packets) and grows it only while the connection is kept full. A forward's end-to-end QUIC connection runs a yielding delay-based congestion controller so it yields to terminals and everything else on the path. When carried datagrams wait even a few milliseconds behind the outer connection's small congestion window or pacer, the forward reads that hold-up as path queuing and backs off; the outer connection is then no longer full and never opens its window, so a relayed forward sometimes crawls at 1 to 4 Mbit/s for 5 to 20 s on a 20 Mbit/s link (seen in 5 of 16 runs; a trial with a 1 MiB starting window took crawls from 4 of 8 runs to 0 of 8 with no wire change). On a long-lived connection, isolated losses or a brief outage also shrink CUBIC's window and leave it stuck while low-rate traffic keeps the connection application-limited. | A) **Release `yori-relay-protocol` and `yori-relay` with a QUIC transport congestion controller that starts at a 1 MiB window and lets clean acknowledgements grow a reduced window back up to it even while application-limited, while still running CUBIC's loss backoff and pacing on congestion (no wire change; every release of major 1 and legacy keeps working in any order of updates).** B) Accept that a relayed forward sometimes crawls for 5 to 20 s. **Recommended: A.** | — | M8f, 2026-12-11 | A: a release of the relay protocol and the relay (2026-12-12). |
 
 ## Changes to locked answers
 
 | Q | Was | Now | Date | Why |
 |---|---|---|---|---|
+| In scope | No roadmap task: the relay builds nothing for forwards (Q1, Q2). | One roadmap task (`T8f.1`): the QUIC transport's congestion window between a machine and a relay (Open during build, row 1). Q1 still holds: no change to what a machine and a relay say to each other. | 2026-12-12 | Owner's answer to Open during build row 1 (A): a relayed forward's yielding controller backed off behind the outer QUIC connection's small default CUBIC window and kept it from opening. |

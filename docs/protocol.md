@@ -127,7 +127,15 @@ one connection to it:
   then on. Until it has measured a round trip it assumes 100 ms (both
   ends), so a lost handshake packet goes again after 300 ms and 900 ms:
   one loss never sends a machine to TCP, below, for as long as that
-  connection lasts.
+  connection lasts. Its congestion controller is CUBIC starting at a
+  1 MiB window, and while its window is below 1 MiB, clean
+  acknowledgements grow it back toward 1 MiB even when the connection is
+  application-limited: each connection carried inside its datagrams
+  already runs its own congestion control, so a small outer window (or
+  one shrunk by isolated losses while low-rate traffic runs) must not
+  queue datagrams and make a yielding connection inside back off, while
+  real congestion on the outer path (including reliable stream fallback
+  or a sender that doesn't yield) still backs off as CUBIC does.
 - **TLS 1.3 over TCP**, when the relay's UDP port gives no connection
   within 1 s, started as an **HTTPS request upgraded to the
   frames** (HTTP/1.1, RFC 9110, 7.8): the TLS

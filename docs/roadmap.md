@@ -28,8 +28,13 @@ A machine's port opened in its owner's browser on another device, on a
 connection of its own that a relay passes like any other. The daemon's
 part and the app's are in their own roadmaps.
 
-Nothing to build here: a relay passes a forward connection's packets as
-it passes any connection's (the gate's Q1 and Q2).
+What a machine and a relay say to each other doesn't change (the gate's
+Q1 and Q2), and neither does the relay's limits file. One transport task
+was added during build (the gate's Open during build, row 1):
+
+- **T8f.1:** QUIC transport congestion window between a machine and a
+  relay, so carried connections aren't held back by a small outer CUBIC
+  window while real congestion still backs off ([design](designs/relay-window.md)).
 
 ## M9: Release
 

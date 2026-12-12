@@ -32,6 +32,7 @@ prost = "0.14"
 # The QUIC transport (D22): pinned exactly, moved only in a
 # pull request of their own. Only ring for crypto, tokio for the runtime.
 quinn = { version = "=0.11.12", default-features = false, features = ["rustls-ring", "runtime-tokio"] }
+quinn-proto = { version = "=0.11.19", default-features = false }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std"] }
 # The relay, pinned exactly as the QUIC stack is. TLS
 # over TCP where UDP is blocked; the system's trusted roots, which a

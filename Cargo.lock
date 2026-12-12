@@ -2110,6 +2110,7 @@ dependencies = [
  "proptest",
  "prost",
  "quinn",
+ "quinn-proto",
  "rcgen",
  "ring",
  "rustls",
