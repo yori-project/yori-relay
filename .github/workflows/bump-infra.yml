@@ -1,0 +1,129 @@
+# Auto-bumps the downstream OpenTofu infrastructure repo (`vars.INFRA_REPO`)
+# when a signed release of yori-relay is published. Skips cleanly in forks or
+# when `INFRA_REPO` / `INFRA_BUMP_TOKEN` are unset.
+name: bump-infra
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag to promote (e.g. v0.2.1; empty for latest)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bump-infra
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    if: ${{ vars.INFRA_REPO != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: check bump token
+        id: check
+        env:
+          BUMP_TOKEN: ${{ secrets.INFRA_BUMP_TOKEN }}
+        run: |
+          if [ -z "$BUMP_TOKEN" ]; then
+            echo "::notice::INFRA_BUMP_TOKEN is not set; skipping downstream infra bump"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.check.outputs.enabled == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: crates/relay-end-to-end/release.pub
+          sparse-checkout-cone-mode: false
+
+      - if: steps.check.outputs.enabled == 'true'
+        name: verify signed release and read linux-x86_64 sha256
+        id: release
+        env:
+          INPUT_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="$INPUT_TAG"
+          if [ -z "$tag" ]; then
+            tag="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName')"
+          fi
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tag '$tag' is not a version tag (vX.Y.Z)"
+            exit 1
+          fi
+
+          meta="$(gh release view "$tag" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')"
+          if [ "$meta" != "false false" ]; then
+            echo "::error::release $tag must be published and non-prerelease (got: $meta)"
+            exit 1
+          fi
+
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends minisign
+
+          mkdir -p release-files
+          gh release download "$tag" --dir release-files \
+            -p yori-relay-linux-x86_64 \
+            -p SHA256SUMS \
+            -p SHA256SUMS.minisig
+
+          verified="$(minisign -V -p crates/relay-end-to-end/release.pub \
+            -m release-files/SHA256SUMS -x release-files/SHA256SUMS.minisig)"
+          comment="$(printf '%s\n' "$verified" | sed -n 's/^Trusted comment: //p')"
+          version="${tag#v}"
+          prefix="yori-relay ${version} "
+          commit="${comment#"$prefix"}"
+          if [ "$commit" = "$comment" ] || ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::unexpected trusted comment '$comment' for release $tag"
+            exit 1
+          fi
+
+          (cd release-files && sha256sum -c --ignore-missing SHA256SUMS)
+          sha="$(sha256sum release-files/yori-relay-linux-x86_64 | awk '{print $1}')"
+          {
+            echo "tag=$tag"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
+
+      - if: steps.check.outputs.enabled == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.INFRA_REPO }}
+          token: ${{ secrets.INFRA_BUMP_TOKEN }}
+          path: infra
+          ref: main
+
+      - if: steps.check.outputs.enabled == 'true'
+        name: update relay.auto.tfvars and push
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          set -euo pipefail
+          cd infra
+          cat > relay.auto.tfvars <<EOF
+          # Deployed yori-relay release — auto-bumped by yori-project/yori-relay on release publish.
+          relay_version       = "${TAG}"
+          relay_sha256_x86_64 = "${SHA}"
+          EOF
+          if git diff --quiet relay.auto.tfvars; then
+            echo "relay.auto.tfvars already at ${TAG} (${SHA})"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add relay.auto.tfvars
+          git commit -m "release(yori-relay): ${TAG}"
+          git push origin main
