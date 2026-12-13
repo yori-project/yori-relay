@@ -23,6 +23,9 @@ repositories of their own, `yori-daemon` and `yori`.
   silicon Macs, with their SHA-256s in `SHA256SUMS` and that list signed
   with the release key. [Releases](docs/engineering/releases.md) says
   which files a release holds and how to check one.
+- **`ghcr.io/yori-project/yori-relay`, the container image**, built from
+  each published release's verified static Linux builds (`linux/amd64`,
+  `linux/arm64`, `FROM scratch`, non-root UID `65532`, `YORI_HOME=/data`).
 - **`yori-relay-protocol`, the crate**, on crates.io: what a machine and a
   relay say to each other (its frames, the link they travel on, the proof
   of a device key, a relay's pin). A machine's end of the relay is built

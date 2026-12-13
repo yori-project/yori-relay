@@ -1,0 +1,141 @@
+# Container images for published releases of yori-relay.
+#
+# Runs when a signed release is published (or by hand for a published tag),
+# downloads its Linux builds, checks SHA256SUMS against the release key
+# (`crates/relay-end-to-end/release.pub`) and each binary against SHA256SUMS,
+# and pushes a multi-arch (`linux/amd64`, `linux/arm64`) scratch image to
+# ghcr.io/yori-project/yori-relay.
+name: container
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag to package (e.g. v0.2.1; empty for latest)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: container-${{ github.event.release.tag_name || inputs.tag || 'latest' }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: resolve and verify signed release binaries
+        id: release
+        env:
+          INPUT_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="$INPUT_TAG"
+          if [ -z "$tag" ]; then
+            tag="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName')"
+          fi
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tag '$tag' is not a version tag (vX.Y.Z)"
+            exit 1
+          fi
+
+          meta="$(gh release view "$tag" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')"
+          if [ "$meta" != "false false" ]; then
+            echo "::error::release $tag must be a published, non-prerelease release (got: $meta)"
+            exit 1
+          fi
+
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends minisign
+
+          mkdir -p release-files
+          gh release download "$tag" --dir release-files \
+            -p yori-relay-linux-x86_64 \
+            -p yori-relay-linux-aarch64 \
+            -p SHA256SUMS \
+            -p SHA256SUMS.minisig
+
+          verified="$(minisign -V -p crates/relay-end-to-end/release.pub \
+            -m release-files/SHA256SUMS -x release-files/SHA256SUMS.minisig)"
+          echo "$verified"
+          comment="$(printf '%s\n' "$verified" | sed -n 's/^Trusted comment: //p')"
+          version="${tag#v}"
+          prefix="yori-relay ${version} "
+          commit="${comment#"$prefix"}"
+          if [ "$commit" = "$comment" ] || ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::unexpected trusted comment '$comment' for release $tag"
+            exit 1
+          fi
+
+          (
+            cd release-files
+            grep -q '  yori-relay-linux-x86_64$' SHA256SUMS
+            grep -q '  yori-relay-linux-aarch64$' SHA256SUMS
+            sha256sum -c --ignore-missing SHA256SUMS
+          )
+
+          chmod 0755 release-files/yori-relay-linux-x86_64 release-files/yori-relay-linux-aarch64
+          said="$(release-files/yori-relay-linux-x86_64 --version)"
+          if [ "$said" != "yori-relay ${version} (${commit:0:7})" ]; then
+            echo "::error::binary says '$said', expected 'yori-relay ${version} (${commit:0:7})'"
+            exit 1
+          fi
+
+          mkdir -p dist/amd64 dist/arm64
+          install -m 0755 release-files/yori-relay-linux-x86_64 dist/amd64/yori-relay
+          install -m 0755 release-files/yori-relay-linux-aarch64 dist/arm64/yori-relay
+
+          latest="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName')"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tags="${image}:${tag},${image}:${version}"
+          if [ "$tag" = "$latest" ]; then
+            tags="${tags},${image}:latest"
+          fi
+
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "commit=$commit"
+            echo "tags=$tags"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.release.outputs.tags }}
+          labels: |
+            org.opencontainers.image.title=yori-relay
+            org.opencontainers.image.description=End-to-end encrypted packet relay for Yori
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.release.outputs.version }}
+            org.opencontainers.image.revision=${{ steps.release.outputs.commit }}
+            org.opencontainers.image.licenses=MIT OR Apache-2.0
+
+      - name: report digest
+        run: |
+          echo "Pushed ${{ steps.release.outputs.tags }} @ ${{ steps.push.outputs.digest }}"

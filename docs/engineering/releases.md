@@ -83,6 +83,13 @@ The pipeline refuses a tag whose baseline isn't what its schemas make.
    published as the latest (`gh release edit v0.2.0 --draft=false
    --latest`). Releases are immutable: a published release never
    changes.
+5. **The container image** (`.github/workflows/container.yml`, `Dockerfile`)
+   runs when a release is published (or by hand for a published tag). It
+   downloads the release's static Linux builds, checks `SHA256SUMS` and
+   `SHA256SUMS.minisig` against `crates/relay-end-to-end/release.pub`,
+   and pushes a multi-arch (`linux/amd64`, `linux/arm64`) `FROM scratch`
+   image to `ghcr.io/yori-project/yori-relay` (`vX.Y.Z`, `X.Y.Z`, and
+   `latest` for the newest release).
 
 A failed run publishes nothing: fix it, delete the draft and the tag, and
 tag again. A published release is never replaced: publish the next patch
