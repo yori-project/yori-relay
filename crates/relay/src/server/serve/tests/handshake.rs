@@ -96,4 +96,5 @@ async fn a_whole_packet_fits_one_datagram_once_the_path_is_known_to_carry_it() {
         assert!(tokio::time::Instant::now() < deadline, "a datagram carries {:?}", machine.max_datagram_size());
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    assert!(machine.stats().path.cwnd >= 1 << 20, "cwnd was {}", machine.stats().path.cwnd);
 }

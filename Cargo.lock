@@ -2045,7 +2045,7 @@ dependencies = [
 
 [[package]]
 name = "yori-relay"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2072,7 +2072,7 @@ dependencies = [
 
 [[package]]
 name = "yori-relay-end-to-end"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -2086,7 +2086,7 @@ dependencies = [
 
 [[package]]
 name = "yori-relay-program"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "libc",
@@ -2098,7 +2098,7 @@ dependencies = [
 
 [[package]]
 name = "yori-relay-protocol"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2110,6 +2110,7 @@ dependencies = [
  "proptest",
  "prost",
  "quinn",
+ "quinn-proto",
  "rcgen",
  "ring",
  "rustls",
@@ -2124,7 +2125,7 @@ dependencies = [
 
 [[package]]
 name = "yori-zig"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "minisign",
  "minisign-verify",

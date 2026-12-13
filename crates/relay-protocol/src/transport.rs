@@ -4,7 +4,10 @@
 
 use crate::frame::SILENT_FOR;
 use anyhow::{Context as _, Result};
+use std::sync::Arc;
 use std::time::Duration;
+
+mod congestion;
 
 /// The UDP payload a connection to a relay starts at: what fits the
 /// smallest IPv6 path (1280 bytes, less IPv6's and UDP's 48), so the
@@ -44,6 +47,7 @@ pub fn transport(accepting: bool) -> Result<quinn::TransportConfig> {
         .max_idle_timeout(Some(idle))
         .initial_rtt(INITIAL_RTT)
         .initial_mtu(STARTING_MTU)
+        .congestion_controller_factory(Arc::new(congestion::RelayCubicFactory::new()))
         .max_concurrent_bidi_streams(quinn::VarInt::from_u32(u32::from(!accepting)))
         .max_concurrent_uni_streams(quinn::VarInt::from_u32(0))
         .stream_receive_window(quinn::VarInt::from_u32(STREAM_WINDOW))
@@ -52,3 +56,6 @@ pub fn transport(accepting: bool) -> Result<quinn::TransportConfig> {
         .datagram_send_buffer_size(DATAGRAMS);
     Ok(transport)
 }
+
+#[cfg(test)]
+mod tests;

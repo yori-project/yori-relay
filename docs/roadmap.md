@@ -22,6 +22,20 @@ service), invite links, and which of your machines are online. Replaces
 the earlier plan's device certificates signed by the service, which would
 let a compromised service vouch for a key.
 
+### M8f: Forwards ([gate](gates/M8f.md), locked 2026-12-11)
+
+A machine's port opened in its owner's browser on another device, on a
+connection of its own that a relay passes like any other. The daemon's
+part and the app's are in their own roadmaps.
+
+What a machine and a relay say to each other doesn't change (the gate's
+Q1 and Q2), and neither does the relay's limits file. One transport task
+was added during build (the gate's Open during build, row 1):
+
+- **T8f.1:** QUIC transport congestion window between a machine and a
+  relay, so carried connections aren't held back by a small outer CUBIC
+  window while real congestion still backs off ([design](designs/relay-window.md)).
+
 ## M9: Release
 
 - Signed auto-update, packaging for macOS, Linux, Windows.
